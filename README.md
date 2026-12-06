@@ -79,10 +79,12 @@ only if the plugin is installed again.
 ## Development
 
 The repository is the source of truth; the running plugin is a copy under
-`~/.config/omarchy/plugins/`. From a checkout:
+`~/.config/omarchy/plugins/`. Normal installs do not use this script: `omarchy
+plugin add` clones the repository directly into that directory. From a
+checkout:
 
 ```sh
-./install.sh              # validate and copy into the shell's plugin directory
+./dev-install.sh          # validate and copy into the shell's plugin directory
 omarchy restart shell     # apply the copy
 
 node --test tests/        # parser and state classification tests
@@ -98,7 +100,7 @@ Status.qml      efivarfs and DMI reader
 Firmware.js     pure parsing and classification helpers
 i18n/en.json    strings
 tests/          node --test coverage for Firmware.js
-install.sh      local development install
+dev-install.sh  local development install
 ```
 
 ## Notes
