@@ -47,8 +47,7 @@ BarWidget {
     path: root.stateDir + "/secure-boot-repair-pending"
   }
   readonly property string bootId: String(bootIdFile.text || "").trim()
-  readonly property bool markerPending: bootId !== ""
-    && String(pendingFile.text || "").trim() === bootId
+  readonly property bool markerPending: Firmware.isMarkerPending(root.bootId, pendingFile.text)
   readonly property bool rebootPending: repairPending || markerPending
 
   readonly property string secureState: previewing ? previewState : (rebootPending ? "pending" : firmware.state)
@@ -62,12 +61,10 @@ BarWidget {
   readonly property bool shownHasPlatformKey: previewing ? previewState !== "lapsed" : firmware.hasPlatformKey
 
   readonly property color stateColor: {
-    switch (secureState) {
-    case "on": return Commons.Color.accent
-    case "audit":
-    case "pending": return Commons.Color.warning
-    case "lapsed":
-    case "off": return Commons.Color.urgent
+    switch (Firmware.stateColorName(secureState)) {
+    case "accent": return Commons.Color.accent
+    case "warning": return Commons.Color.warning
+    case "urgent": return Commons.Color.urgent
     default: return Commons.Color.muted
     }
   }
@@ -84,36 +81,17 @@ BarWidget {
   function close() { root.popupOpen = false }
 
   function iconFor(state) {
-    switch (state) {
-    case "on": return "󰌾"
-    case "audit": return "󰣮"
-    case "pending": return "󰥿"
-    case "lapsed": return "󰌿"
-    case "off": return "󱙱"
-    default: return "󰣯"
-    }
+    return Firmware.iconFor(state)
   }
 
   // The variables the given state would have, so a preview's details agree
   // with the title above them.
   function previewValues(state) {
-    switch (state) {
-    case "on": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
-    case "audit": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 1, deployedMode: 0 })
-    case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })
-    case "off": return ({ uefi: true, secureBoot: 0, setupMode: 0, auditMode: 0, deployedMode: 0 })
-    case "pending": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
-    case "unsupported": return ({ uefi: false, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
-    default: return ({ uefi: true, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
-    }
+    return Firmware.previewValues(state)
   }
 
   function bodyText() {
-    if (repairing) return strings.t("repair.busy")
-    if (secureState === "pending") return strings.t("body.pending")
-    if (outcome === "done") return strings.t("repair.done")
-    if (secureState === "off") return shownHasPlatformKey ? strings.t("body.off") : strings.t("body.off.noKeys")
-    return strings.t("body." + secureState)
+    return strings.t(Firmware.bodyKey(repairing, secureState, outcome, shownHasPlatformKey))
   }
 
   readonly property var detailRows: {
@@ -133,14 +111,15 @@ BarWidget {
   // does the card offer to write them; in every other mode the firmware
   // refuses, so pointing at its settings is the honest action.
   readonly property bool canRepair: secureState === "lapsed"
-  readonly property bool showRepair: canRepair && !repairing && outcome !== "done"
-  readonly property bool showSetup: secureState === "off" || secureState === "unknown" || (canRepair && outcome === "failed")
-  readonly property bool showReboot: secureState === "pending"
+  readonly property var actionFlags: Firmware.actionsFor(secureState, repairing, outcome)
+  readonly property bool showRepair: actionFlags.repair
+  readonly property bool showSetup: actionFlags.setup
+  readonly property bool showReboot: actionFlags.reboot
 
   function repairKeys() {
-    if (repairing) return
-    // The preview state is for looking, not for acting.
-    if (firmware.state !== "lapsed" || rebootPending) return
+    // The preview state is for looking, not for acting: this asks the
+    // firmware itself.
+    if (!Firmware.mayRepair(firmware.state, rebootPending, repairing)) return
     outcome = ""
     failure = ""
     repairing = true
@@ -288,16 +267,17 @@ BarWidget {
     stderr: StdioCollector { id: repairErr; waitForEnd: true }
     onExited: function(exitCode) {
       root.repairing = false
-      if (exitCode === 0) {
+      var outcome = Firmware.outcomeFor(exitCode)
+      if (outcome === "done") {
         root.outcome = "done"
         root.repairPending = true
         root.markRebootPending()
         firmware.refresh()
         // The variables can be written a moment after the tool exits.
         Qt.callLater(firmware.refresh)
-      } else if (exitCode === 126) {
+      } else if (outcome === "dismissed") {
         root.outcome = "dismissed"
-      } else if (exitCode === 127) {
+      } else if (outcome === "denied") {
         root.outcome = "denied"
       } else {
         root.outcome = "failed"

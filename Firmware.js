@@ -74,6 +74,88 @@ function lastLine(raw, limit) {
   return ""
 }
 
+// The bar and card glyph for a state; Nerd Font code points, so a preview
+// draws the same icon the live state does.
+function iconFor(state) {
+  switch (state) {
+  case "on": return "󰌾"
+  case "audit": return "󰣮"
+  case "pending": return "󰥿"
+  case "lapsed": return "󰌿"
+  case "off": return "󱙱"
+  default: return "󰣯"
+  }
+}
+
+// The variables the given state would have, so a preview's details agree
+// with the title above them.
+function previewValues(state) {
+  switch (state) {
+  case "on": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
+  case "audit": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 1, deployedMode: 0 })
+  case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })
+  case "off": return ({ uefi: true, secureBoot: 0, setupMode: 0, auditMode: 0, deployedMode: 0 })
+  case "pending": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
+  case "unsupported": return ({ uefi: false, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
+  default: return ({ uefi: true, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
+  }
+}
+
+// The color role a state draws in; QML maps the name to a Commons.Color.
+function stateColorName(state) {
+  switch (state) {
+  case "on": return "accent"
+  case "audit":
+  case "pending": return "warning"
+  case "lapsed":
+  case "off": return "urgent"
+  default: return "muted"
+  }
+}
+
+// The catalog key for the card's body line. A repair in flight and a reboot
+// waiting outrank the state, since they describe what is happening now.
+function bodyKey(repairing, secureState, outcome, hasPlatformKey) {
+  if (repairing) return "repair.busy"
+  if (secureState === "pending") return "body.pending"
+  if (outcome === "done") return "repair.done"
+  if (secureState === "off") return hasPlatformKey ? "body.off" : "body.off.noKeys"
+  return "body." + secureState
+}
+
+// Which buttons a state offers: the repair only while the keys are missing and
+// before it has succeeded, setup for every mode the firmware refuses to repair,
+// and reboot while one is waiting.
+function actionsFor(secureState, repairing, outcome) {
+  var repair = secureState === "lapsed" && !repairing && outcome !== "done"
+  var setup = secureState === "off" || secureState === "unknown" || (secureState === "lapsed" && outcome === "failed")
+  var reboot = secureState === "pending"
+  return { repair: repair, setup: setup, reboot: reboot }
+}
+
+// Whether the repair may start: never twice at once, never on top of the
+// reboot it already asked for, and only while the keys are actually missing.
+function mayRepair(firmwareState, rebootPending, repairing) {
+  return !repairing && !rebootPending && firmwareState === "lapsed"
+}
+
+// What a finished repair reports. A dismissed or refused polkit prompt leaves
+// exit 126 or 127 behind; anything else is a failure its output explains.
+function outcomeFor(exitCode) {
+  if (exitCode === 0) return "done"
+  if (exitCode === 126) return "dismissed"
+  if (exitCode === 127) return "denied"
+  return "failed"
+}
+
+// Whether the repair marker names this boot, and so is still waiting for one.
+function isMarkerPending(bootId, pendingText) {
+  return bootId !== "" && String(pendingText || "").trim() === bootId
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { GUID, LABEL_LIMIT, efivarPath, efiBool, classify, known, modeKey, cleanLabel, lastLine }
+  module.exports = {
+    GUID, LABEL_LIMIT, efivarPath, efiBool, classify, known, modeKey, cleanLabel, lastLine,
+    iconFor, previewValues, stateColorName, bodyKey, actionsFor, mayRepair, outcomeFor, isMarkerPending
+  }
 }
