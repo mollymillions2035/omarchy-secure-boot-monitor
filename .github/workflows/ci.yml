@@ -21,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        # Omarchy ships Node 26 two ways: the Arch `nodejs` package in
+        # omarchy-base.packages (26.x at /usr/bin/node), and the menu's
+        # Install -> Development -> Node.js, which runs `mise use --global
+        # node` (latest, 26.x today). Pin to that major.
+        node: [26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
