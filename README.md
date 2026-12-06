@@ -149,6 +149,10 @@ omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" ./*.qml
 ```
 
+`tests/vm/run.sh` runs that local tier, then the VM tier against the Omarchy
+test VM; see [Testing](#testing), `tests/vm/`, and the test harness's own README.
+Pass `--local` or `--vm` to run one tier only.
+
 Layout:
 
 ```
@@ -156,8 +160,61 @@ BarWidget.qml   bar widget, card, repair and notification flow
 Status.qml      efivarfs and DMI reader
 Firmware.js     pure parsing and classification helpers
 i18n/en.json    strings
-tests/          node --test coverage for Firmware.js
+tests/          node --test suites for Firmware.js, the widget logic, the
+                embedded shell payloads, and manifest/i18n integrity, plus
+                tests/vm/ scripts that drive an Omarchy test VM
 ```
+
+## Testing
+
+Three tiers, cheapest first. `tests/vm/run.sh` runs the node tier and then the
+VM tier; `--local` and `--vm` run one of them.
+
+### Node tests
+
+`node --test tests/*.test.js`, no dependencies beyond node:
+
+- `tests/firmware.test.js` — efivar byte layout, state classification, and the
+  labels that reach the bar and card.
+- `tests/widget-logic.test.js` — glyphs, preview variables, the card's body key
+  and buttons, and the repair guards.
+- `tests/i18n.test.js` — the catalog parses, its keys are unique, every key the
+  QML can ask for exists, and nothing in `en.json` goes unused.
+- `tests/manifest.test.js` — the manifest is loadable, its id matches
+  `BarWidget.qml` and this README, and `omarchy plugin validate` passes when
+  omarchy is installed.
+- `tests/shell-payloads.test.js` — the bash payloads are lifted out of
+  `BarWidget.qml` and run against fake omarchy binaries.
+
+CI runs this tier on Node 26, the major Omarchy ships in
+`omarchy-base.packages`; the qmllint job is informational only.
+
+### Render tests
+
+`omarchy agent look plugin` renders the widget offscreen for each state.
+`tests/golden/` holds guest-rendered goldens and `tests/vm/preview-states.sh`
+compares them pixel-wise with `tests/vm/compare-image.sh`;
+`tests/vm/preview-states.sh --update-goldens` regenerates them. The goldens must
+be rendered in the guest: fonts, theme, and scale come from there.
+
+### VM tier
+
+`tests/vm/` scripts drive a real Omarchy VM, in this order:
+
+- `install-plugin.sh` — copy the checkout, `plugin add --enable`, restart the
+  shell, and verify the widget instantiates normally and with
+  `previewState=lapsed`.
+- `lifecycle.sh` — remove, re-add, restart, render, check that update tracks the
+  checkout, and validate.
+- `preview-states.sh` — render all seven states and compare them to the goldens.
+- `firmware-states.sh` — flip real Secure Boot states in the guest. Destructive
+  and snapshot-protected; `firmware-states-manual.md` covers what cannot be
+  scripted, like the firmware's own setup screens.
+
+The scripts expect the `omarchy_testing` harness from its own README and an
+already running VM; they never start or stop it. Set `VM_DIR` if the harness is
+not at the default path. They share one VM, so run them one at a time —
+`run.sh` always does.
 
 ## Notes
 
