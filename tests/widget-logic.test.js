@@ -1,0 +1,174 @@
+// Regression coverage for the widget's decision functions: the glyph, the
+// preview's variables, the card's body key and buttons, and the repair
+// guards. Firmware.js is a QML library, so the pragma is dropped and the
+// file is evaluated with a CommonJS module in scope.
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const fs = require("node:fs")
+const path = require("node:path")
+
+const source = fs.readFileSync(path.join(__dirname, "..", "Firmware.js"), "utf8")
+  .replace(/^\.pragma library\n/, "")
+const mod = { exports: {} }
+new Function("module", "exports", source)(mod, mod.exports)
+const Firmware = mod.exports
+
+// Nerd Font glyphs live in the private use area, one code point each.
+function glyph(codePoint) {
+  return String.fromCodePoint(codePoint)
+}
+
+test("iconFor gives each known state its own glyph", () => {
+  assert.equal(Firmware.iconFor("on"), glyph(0xf033e))
+  assert.equal(Firmware.iconFor("audit"), glyph(0xf08ee))
+  assert.equal(Firmware.iconFor("pending"), glyph(0xf097f))
+  assert.equal(Firmware.iconFor("lapsed"), glyph(0xf033f))
+  assert.equal(Firmware.iconFor("off"), glyph(0xf1671))
+})
+
+test("iconFor falls back to the question mark for anything else", () => {
+  assert.equal(Firmware.iconFor("unknown"), glyph(0xf08ef))
+  assert.equal(Firmware.iconFor("unsupported"), glyph(0xf08ef))
+  assert.equal(Firmware.iconFor(""), glyph(0xf08ef))
+  assert.equal(Firmware.iconFor(undefined), glyph(0xf08ef))
+})
+
+test("iconFor never repeats a glyph and always returns one code point", () => {
+  const states = ["on", "audit", "pending", "lapsed", "off"]
+  const glyphs = states.map((state) => Firmware.iconFor(state))
+  assert.equal(new Set(glyphs).size, states.length)
+  for (const value of [...glyphs, Firmware.iconFor("unknown")]) {
+    assert.equal(value.length, 2) // one astral code point: a surrogate pair
+    assert.equal([...value].length, 1)
+    assert.notEqual(value, "")
+  }
+})
+
+test("previewValues round-trips through classify for the real states", () => {
+  for (const state of ["on", "audit", "lapsed", "off"])
+    assert.equal(Firmware.classify(Firmware.previewValues(state)), state)
+})
+
+test("previewValues pins pending as the on-state preview", () => {
+  // A pending reboot is an on firmware, merely waiting to reboot, so its
+  // preview shows on values; the pending body line carries the difference.
+  assert.deepEqual(Firmware.previewValues("pending"), Firmware.previewValues("on"))
+  assert.equal(Firmware.classify(Firmware.previewValues("pending")), "on")
+})
+
+test("previewValues reports unsupported and unknown as such", () => {
+  assert.equal(Firmware.classify(Firmware.previewValues("unsupported")), "unsupported")
+  assert.equal(Firmware.classify(Firmware.previewValues("unknown")), "unknown")
+})
+
+test("previewValues sets every variable classify reads", () => {
+  for (const state of ["on", "audit", "lapsed", "off", "pending", "unsupported", "unknown"]) {
+    const values = Firmware.previewValues(state)
+    for (const key of ["uefi", "secureBoot", "setupMode", "auditMode", "deployedMode"])
+      assert.ok(Object.prototype.hasOwnProperty.call(values, key), "missing " + key + " for " + state)
+  }
+})
+
+test("stateColorName maps states to the theme's color roles", () => {
+  assert.equal(Firmware.stateColorName("on"), "accent")
+  assert.equal(Firmware.stateColorName("audit"), "warning")
+  assert.equal(Firmware.stateColorName("pending"), "warning")
+  assert.equal(Firmware.stateColorName("lapsed"), "urgent")
+  assert.equal(Firmware.stateColorName("off"), "urgent")
+  assert.equal(Firmware.stateColorName("unknown"), "muted")
+  assert.equal(Firmware.stateColorName("unsupported"), "muted")
+  assert.equal(Firmware.stateColorName(""), "muted")
+})
+
+test("bodyKey lets a repair in flight outrank everything", () => {
+  assert.equal(Firmware.bodyKey(true, "on", "", true), "repair.busy")
+  assert.equal(Firmware.bodyKey(true, "pending", "done", false), "repair.busy")
+  assert.equal(Firmware.bodyKey(true, "lapsed", "failed", true), "repair.busy")
+})
+
+test("bodyKey prefers pending over a finished outcome", () => {
+  assert.equal(Firmware.bodyKey(false, "pending", "", false), "body.pending")
+  assert.equal(Firmware.bodyKey(false, "pending", "failed", false), "body.pending")
+  // Pinned precedence: a waiting reboot wins over "done".
+  assert.equal(Firmware.bodyKey(false, "pending", "done", true), "body.pending")
+})
+
+test("bodyKey prefers a finished outcome over the off body", () => {
+  assert.equal(Firmware.bodyKey(false, "lapsed", "done", true), "repair.done")
+  assert.equal(Firmware.bodyKey(false, "on", "done", false), "repair.done")
+  // Pinned precedence: "done" wins over the off state.
+  assert.equal(Firmware.bodyKey(false, "off", "done", true), "repair.done")
+})
+
+test("bodyKey splits the off body on whether a platform key exists", () => {
+  assert.equal(Firmware.bodyKey(false, "off", "", true), "body.off")
+  assert.equal(Firmware.bodyKey(false, "off", "", false), "body.off.noKeys")
+  assert.equal(Firmware.bodyKey(false, "off", "failed", false), "body.off.noKeys")
+})
+
+test("bodyKey names the state for the remaining modes", () => {
+  for (const state of ["on", "audit", "lapsed", "unknown", "unsupported"])
+    assert.equal(Firmware.bodyKey(false, state, "", false), "body." + state)
+})
+
+test("actionsFor offers repair while the keys are missing and unrepaired", () => {
+  assert.deepEqual(Firmware.actionsFor("lapsed", false, ""), { repair: true, setup: false, reboot: false })
+  // Running and finished states offer no repair.
+  assert.equal(Firmware.actionsFor("lapsed", true, "").repair, false)
+  assert.equal(Firmware.actionsFor("lapsed", false, "done").repair, false)
+})
+
+test("actionsFor offers repair and setup together after a failed repair", () => {
+  // Pinned oddity: a failure still allows a retry, and setup is the fallback.
+  assert.deepEqual(Firmware.actionsFor("lapsed", false, "failed"), { repair: true, setup: true, reboot: false })
+})
+
+test("actionsFor offers setup for the modes firmware will not repair", () => {
+  assert.deepEqual(Firmware.actionsFor("off", false, ""), { repair: false, setup: true, reboot: false })
+  assert.deepEqual(Firmware.actionsFor("unknown", false, ""), { repair: false, setup: true, reboot: false })
+  assert.equal(Firmware.actionsFor("lapsed", false, "done").setup, false)
+})
+
+test("actionsFor offers reboot only while one is pending", () => {
+  assert.deepEqual(Firmware.actionsFor("pending", false, ""), { repair: false, setup: false, reboot: true })
+  for (const state of ["on", "off", "unknown", "unsupported"])
+    assert.equal(Firmware.actionsFor(state, false, "").reboot, false)
+})
+
+test("actionsFor offers nothing for a healthy or unsupported firmware", () => {
+  assert.deepEqual(Firmware.actionsFor("on", false, ""), { repair: false, setup: false, reboot: false })
+  assert.deepEqual(Firmware.actionsFor("unsupported", false, ""), { repair: false, setup: false, reboot: false })
+})
+
+test("mayRepair allows only a lapsed firmware that is idle", () => {
+  assert.equal(Firmware.mayRepair("lapsed", false, false), true)
+  assert.equal(Firmware.mayRepair("lapsed", true, false), false)
+  assert.equal(Firmware.mayRepair("lapsed", false, true), false)
+})
+
+test("mayRepair refuses every other state", () => {
+  for (const state of ["on", "off", "unknown", "unsupported", "", "pending"])
+    assert.equal(Firmware.mayRepair(state, false, false), false)
+})
+
+test("outcomeFor names the polkit exits and calls the rest a failure", () => {
+  assert.equal(Firmware.outcomeFor(0), "done")
+  assert.equal(Firmware.outcomeFor(126), "dismissed")
+  assert.equal(Firmware.outcomeFor(127), "denied")
+  assert.equal(Firmware.outcomeFor(1), "failed")
+  assert.equal(Firmware.outcomeFor(2), "failed")
+  assert.equal(Firmware.outcomeFor(-1), "failed")
+})
+
+test("isMarkerPending matches this boot's marker, trimming the text", () => {
+  assert.equal(Firmware.isMarkerPending("id", "id"), true)
+  assert.equal(Firmware.isMarkerPending("id", " id \n"), true)
+})
+
+test("isMarkerPending rejects other boots, empty ids and empty text", () => {
+  assert.equal(Firmware.isMarkerPending("id", "other"), false)
+  assert.equal(Firmware.isMarkerPending("id", ""), false)
+  assert.equal(Firmware.isMarkerPending("", "id"), false)
+  assert.equal(Firmware.isMarkerPending("", ""), false)
+  assert.equal(Firmware.isMarkerPending("id", undefined), false)
+})
