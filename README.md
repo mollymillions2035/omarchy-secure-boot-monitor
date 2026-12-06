@@ -165,8 +165,8 @@ tests/          node --test coverage for Firmware.js
 ## Credits
 
 Inspired by [azterisk.boot](https://plugins.omarchy.org/plugin.html?id=azterisk.boot),
-but deliberately smaller: this widget is only a monitor and a re-enroller,
-not a full Secure Boot setup tool.
+but I wanted a simpler plugin: one that just monitors Secure Boot and
+re-enrolls the keys when they are dropped.
 
 ## License
 
