@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "user.secure-boot",
+  "name": "Secure Boot",
+  "version": "1.0.0",
+  "author": "user",
+  "description": "Shows whether UEFI Secure Boot is enforcing, and re-enrols the Omarchy keys when a firmware change drops them",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Secure Boot",
+    "description": "Shows whether UEFI Secure Boot is enforcing, and repairs dropped keys",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
