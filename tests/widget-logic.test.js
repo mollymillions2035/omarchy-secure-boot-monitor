@@ -140,47 +140,98 @@ test("actionsFor offers nothing for a healthy or unsupported firmware", () => {
   assert.deepEqual(Firmware.actionsFor("unsupported", false, ""), { repair: false, setup: false, reboot: false })
 })
 
-// The repair decision works from the raw firmware values, never from a state
-// string: the state can be a preview, and Audit Mode also sits in Setup Mode
-// by design. Each case below names one input that must refuse on its own.
+// The repair decision works from the raw firmware values and the read outcome
+// of each variable, never from a state string: the state can be a preview, and
+// Audit Mode also sits in Setup Mode by design. A value only authorizes a write
+// when it is affirmative (parsed and in the wanted state), or - for older
+// firmware without an AuditMode variable - when the read verified its absence.
+// An unreadable variable never authorizes anything.
 const lapsedValues = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0 }
+const okEfi = { secureBoot: "ok", setupMode: "ok", auditMode: "ok", deployedMode: "ok" }
 
-test("mayRepair allows a plain Setup Mode firmware with the key gone", () => {
-  assert.equal(Firmware.mayRepair(lapsedValues, false, false, false), true)
+test("mayRepair allows a plain Setup Mode firmware with the key verified gone", () => {
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "absent", false, false), true)
 })
 
-test("mayRepair refuses while a repair runs or a reboot waits", () => {
-  assert.equal(Firmware.mayRepair(lapsedValues, false, false, true), false)
-  assert.equal(Firmware.mayRepair(lapsedValues, false, true, false), false)
+test("mayRepair trusts a parsed AuditMode=0 over the recorded read outcome", () => {
+  // Pinned: AuditMode=0 is itself the affirmative reading, so the repair does
+  // not consult efiState at all on this row, not even a contradictory one.
+  assert.equal(Firmware.mayRepair(lapsedValues, { auditMode: "unreadable" }, "absent", false, false), true)
+  assert.equal(Firmware.mayRepair(lapsedValues, undefined, "absent", false, false), true)
 })
 
-test("mayRepair refuses values it cannot trust", () => {
-  for (const values of [null, undefined, {}])
-    assert.equal(Firmware.mayRepair(values, false, false, false), false)
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, uefi: false }, false, false, false), false)
+test("mayRepair allows a firmware that provably has no AuditMode variable", () => {
+  // Compatibility path: older firmware ships no AuditMode. Only a read that
+  // failed with FileNotFound ("notfound") proves the variable is not there.
+  const values = { ...lapsedValues, auditMode: -1 }
+  const efiState = { ...okEfi, auditMode: "notfound" }
+  assert.equal(Firmware.mayRepair(values, efiState, "absent", false, false), true)
 })
 
-test("mayRepair refuses a firmware that is not in Setup Mode", () => {
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: 0 }, false, false, false), false)
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: -1 }, false, false, false), false)
+test("mayRepair refuses a missing AuditMode that could not be read", () => {
+  // The maintainer's case: auditMode -1 with a PermissionDenied/Unknown read is
+  // not an absent variable, so it must never authorize key enrollment.
+  const values = { ...lapsedValues, auditMode: -1 }
+  assert.equal(Firmware.mayRepair(values, { ...okEfi, auditMode: "unreadable" }, "absent", false, false), false)
+})
+
+test("mayRepair refuses a missing AuditMode whose outcome was never captured", () => {
+  const values = { ...lapsedValues, auditMode: -1 }
+  assert.equal(Firmware.mayRepair(values, { ...okEfi, auditMode: "unknown" }, "absent", false, false), false)
+})
+
+test("mayRepair refuses a missing AuditMode when there is no read state", () => {
+  const values = { ...lapsedValues, auditMode: -1 }
+  // No efiState at all, and one with no auditMode entry: both fail closed.
+  assert.equal(Firmware.mayRepair(values, undefined, "absent", false, false), false)
+  assert.equal(Firmware.mayRepair(values, null, "absent", false, false), false)
+  assert.equal(Firmware.mayRepair(values, {}, "absent", false, false), false)
 })
 
 test("mayRepair refuses an audited firmware even though it sits in Setup Mode", () => {
   // Audit Mode sets SetupMode=1 and clears the platform key, so every other
   // raw check says repairable. Enrolling keys would silently move an
   // intentionally audited system to Deployed Mode, so audit must refuse.
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 1 }, false, false, false), false)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 1 }, okEfi, "absent", false, false), false)
+})
+
+test("mayRepair refuses a firmware that is not in Setup Mode", () => {
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: 0 }, okEfi, "absent", false, false), false)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: -1 }, okEfi, "absent", false, false), false)
+})
+
+test("mayRepair refuses values it cannot trust", () => {
+  for (const values of [null, undefined, {}])
+    assert.equal(Firmware.mayRepair(values, okEfi, "absent", false, false), false)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, uefi: false }, okEfi, "absent", false, false), false)
 })
 
 test("mayRepair refuses while a platform key is present", () => {
   // A Setup Mode system whose platform key has reappeared wants no new key.
-  assert.equal(Firmware.mayRepair(lapsedValues, true, false, false), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "present", false, false), false)
+})
+
+test("mayRepair refuses a platform key that could not be read", () => {
+  // "The key is gone" needs a FileNotFound read; any other failure is unknown.
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "unreadable", false, false), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "unknown", false, false), false)
+})
+
+test("mayRepair refuses a platform key state that is empty or missing", () => {
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "", false, false), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, undefined, false, false), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, null, false, false), false)
+})
+
+test("mayRepair refuses while a repair runs or a reboot waits", () => {
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "absent", false, true), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, okEfi, "absent", true, false), false)
 })
 
 test("mayRepair ignores a stale SecureBoot value in Setup Mode", () => {
   // Pinned: Setup Mode, audit off and no platform key is repair-eligible even
   // when SecureBoot still reports 1, the same stale value classify tolerates.
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, secureBoot: 1 }, false, false, false), true)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, secureBoot: 1 }, okEfi, "absent", false, false), true)
 })
 
 test("the reported audit values are neither lapsed nor repairable", () => {
@@ -188,7 +239,50 @@ test("the reported audit values are neither lapsed nor repairable", () => {
   // classify must call it audit and the repair must refuse it at the raw layer.
   const values = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1 }
   assert.equal(Firmware.classify(values), "audit")
-  assert.equal(Firmware.mayRepair(values, false, false, false), false)
+  assert.equal(Firmware.mayRepair(values, okEfi, "absent", false, false), false)
+})
+
+test("an unreadable AuditMode shows lapsed but never offers the repair", () => {
+  // Display and action are deliberately different: with SetupMode=1 and a
+  // verified absent key, classify says "lapsed" and the card explains it, but
+  // the privileged write is refused because Audit Mode could not be read. The
+  // card hides Repair in exactly this case.
+  const values = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: -1 }
+  assert.equal(Firmware.classify(values), "lapsed")
+  assert.equal(Firmware.mayRepair(values, { ...okEfi, auditMode: "unreadable" }, "absent", false, false), false)
+})
+
+// The guard is only as good as the state it receives, so the widget's wiring is
+// pinned too: a click must re-read before it verifies, and the offer must not
+// appear unless the real firmware is eligible (a preview may still draw it).
+const widgetSource = fs.readFileSync(path.join(__dirname, "..", "BarWidget.qml"), "utf8")
+
+test("repairKeys refreshes the firmware before it re-verifies the guard", () => {
+  const body = widgetSource.slice(
+    widgetSource.indexOf("function repairKeys()"),
+    widgetSource.indexOf("function rebootNow()")
+  )
+  const refreshAt = body.indexOf("firmware.refresh()")
+  const guardAt = body.indexOf("Firmware.mayRepair(firmware.values, firmware.efiState, firmware.pkState")
+  assert.ok(refreshAt !== -1, "repairKeys never re-reads the firmware")
+  assert.ok(guardAt !== -1, "repairKeys does not verify the fresh read state")
+  assert.ok(refreshAt < guardAt, "repairKeys must refresh before it verifies, or it checks cached properties")
+})
+
+test("the repair offer is gated on fresh eligibility, with preview as the only exception", () => {
+  assert.match(
+    widgetSource,
+    /readonly property bool repairEligible: Firmware\.mayRepair\(firmware\.values, firmware\.efiState, firmware\.pkState, rebootPending, false\)/
+  )
+  assert.match(widgetSource, /readonly property bool showRepair: actionFlags\.repair && \(previewing \|\| repairEligible\)/)
+})
+
+test("Status captures each efivar read failure instead of trusting empty text", () => {
+  const statusSource = fs.readFileSync(path.join(__dirname, "..", "Status.qml"), "utf8")
+  for (const name of ["secureBootVar", "setupModeVar", "auditModeVar", "deployedModeVar", "platformKeyVar"])
+    assert.match(statusSource, new RegExp("target: root\\." + name + "\\.reader"), "no read-failure listener for " + name)
+  // Only FileNotFound is a verified absence; every other error is unreadable.
+  assert.match(statusSource, /error === FileViewError\.Enum\.FileNotFound \? "notfound" : "unreadable"/)
 })
 
 test("outcomeFor names the polkit exits and calls the rest a failure", () => {

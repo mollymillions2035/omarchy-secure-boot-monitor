@@ -112,15 +112,24 @@ BarWidget {
   // refuses, so pointing at its settings is the honest action.
   readonly property bool canRepair: secureState === "lapsed"
   readonly property var actionFlags: Firmware.actionsFor(secureState, repairing, outcome)
-  readonly property bool showRepair: actionFlags.repair
+  // Whether the real firmware may start a repair right now. The offer also
+  // shows under a preview, which is for looking only: there the click is a
+  // no-op. On a real machine the button is hidden unless eligibility is
+  // established, so an unreadable AuditMode or platform key cannot offer a
+  // privileged write.
+  readonly property bool repairEligible: Firmware.mayRepair(firmware.values, firmware.efiState, firmware.pkState, rebootPending, false)
+  readonly property bool showRepair: actionFlags.repair && (previewing || repairEligible)
   readonly property bool showSetup: actionFlags.setup
   readonly property bool showReboot: actionFlags.reboot
 
   function repairKeys() {
-    // The card's offer is display-level (and a preview or a stale read can
-    // drive it), so the click re-verifies the raw firmware values before
-    // anything runs. The preview state is for looking, not for acting.
-    if (!Firmware.mayRepair(firmware.values, firmware.hasPlatformKey, rebootPending, repairing)) return
+    // The card's offer is display-level (a preview or an out-of-date read can
+    // show it), so the click re-reads every variable and re-verifies the raw
+    // firmware before anything runs: a parsed Setup Mode, an audit reading that
+    // is off or provably unsupported, and a platform key verified absent. The
+    // preview state is for looking, not for acting.
+    firmware.refresh()
+    if (!Firmware.mayRepair(firmware.values, firmware.efiState, firmware.pkState, rebootPending, repairing)) return
     outcome = ""
     failure = ""
     repairing = true

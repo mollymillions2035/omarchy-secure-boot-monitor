@@ -140,20 +140,33 @@ function actionsFor(secureState, repairing, outcome) {
   return { repair: repair, setup: setup, reboot: reboot }
 }
 
-// Whether the repair may start. It re-checks the raw firmware, never a state
-// string: the state can be a preview, and Setup Mode alone is not enough to
-// write keys. A repair runs only on a UEFI firmware that really is in Setup
-// Mode, that is not in Audit Mode (which also sits in Setup Mode by design),
-// and whose platform key really is absent. A Setup Mode firmware whose key has
-// reappeared is not repair-eligible. SecureBoot is deliberately not consulted:
-// a lapsed machine can still report a stale 1, as classify's "lapsed even if a
-// stale value says on" case pins.
-function mayRepair(values, hasPlatformKey, rebootPending, repairing) {
+// Whether the repair may start. It works from the raw firmware values and the
+// per-variable read outcomes, never from a state string: the state can be a
+// preview, and Setup Mode alone is not enough to write keys. A repair runs only
+// on a UEFI firmware that really is in Setup Mode, whose audit state is
+// affirmed, and whose platform key is verified absent. SecureBoot is
+// deliberately not consulted: a lapsed machine can still report a stale 1, as
+// classify's "lapsed even if a stale value says on" case pins.
+//
+// The audit check is affirmative or verified: AuditMode=0 is a parsed reading
+// that the firmware is not auditing. Older firmware has no AuditMode variable
+// at all, and that is usable only when its read failed with FileNotFound
+// (efiState.auditMode "notfound") - a firmware that provably lacks audit
+// support. A missing, unreadable or invalid AuditMode is not "not auditing",
+// and an unreadable variable must never authorize key enrollment.
+//
+// The platform key check is verified absence: pkState "absent" means the PK
+// read failed with FileNotFound. A key that is present refuses, and so does one
+// whose read failed (unreadable, unknown) or was never taken - "the key is not
+// there" cannot be concluded from a failed read.
+function mayRepair(values, efiState, pkState, rebootPending, repairing) {
   if (repairing || rebootPending) return false
   if (!values || values.uefi !== true) return false
   if (values.setupMode !== 1) return false
-  if (values.auditMode === 1) return false
-  return hasPlatformKey === false
+  var auditOff = values.auditMode === 0
+  var noAuditSupport = values.auditMode === -1 && !!efiState && efiState.auditMode === "notfound"
+  if (!auditOff && !noAuditSupport) return false
+  return pkState === "absent"
 }
 
 // What a finished repair reports. A dismissed or refused polkit prompt leaves
