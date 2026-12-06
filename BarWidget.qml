@@ -84,7 +84,7 @@ BarWidget {
   function close() { root.popupOpen = false }
 
   function iconFor(state) {
-    switch (secureState) {
+    switch (state) {
     case "on": return "󰌾"
     case "audit": return "󰣮"
     case "pending": return "󰥿"
@@ -97,7 +97,7 @@ BarWidget {
   // The variables the given state would have, so a preview's details agree
   // with the title above them.
   function previewValues(state) {
-    switch (secureState) {
+    switch (state) {
     case "on": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
     case "audit": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 1, deployedMode: 0 })
     case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })

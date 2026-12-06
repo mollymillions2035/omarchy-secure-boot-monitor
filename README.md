@@ -4,7 +4,7 @@ A bar widget for the Omarchy shell that watches UEFI Secure Boot, alerts when
 the firmware stops enforcing it, and re-enrolls the Omarchy keys when a BIOS
 update or settings change drops the platform key.
 
-![Secure Boot Monitor in the Omarchy bar](preview.png)
+![The Secure Boot Monitor card when the platform key is missing](preview.png)
 
 ## Requirements
 
@@ -71,7 +71,7 @@ System → Reboot in the Omarchy menu.
 omarchy plugin remove io.github.mollymillions2035.secure-boot-monitor
 ```
 
-That removes the plugin and its bar entry. The two tiny state files under
+That removes the plugin and its bar entry. The three tiny state files under
 `~/.local/state/omarchy/` (`secure-boot-notified`, `secure-boot-notify.lock`,
 and `secure-boot-repair-pending`) can be deleted afterwards; they are recreated
 only if the plugin is installed again.
