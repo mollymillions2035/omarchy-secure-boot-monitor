@@ -8,7 +8,7 @@
 set -euo pipefail
 
 src="$(cd "$(dirname "$0")" && pwd)"
-dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/user.secure-boot"
+dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/user.secure-boot-monitor"
 
 mkdir -p "$dest"
 cp "$src/manifest.json" "$src/BarWidget.qml" "$src/Status.qml" "$src/Firmware.js" "$dest/"

@@ -11,7 +11,7 @@ import "Firmware.js" as Firmware
 // same re-enrollment Omarchy's own tooling performs, then says to reboot.
 BarWidget {
   id: root
-  moduleName: "user.secure-boot"
+  moduleName: "user.secure-boot-monitor"
 
   // Set by `omarchy agent look plugin --set previewState=lapsed` to render a
   // state this machine is not in. It changes what is drawn, never what a
@@ -220,7 +220,7 @@ BarWidget {
       '[ -n "$boot" ] || exit 0\n' +
       'marker="$d/secure-boot-notified"\n' +
       '[ "$(cat "$marker" 2>/dev/null)" = "$boot" ] && exit 0\n' +
-      'omarchy-notification-send --app-name "Secure Boot" -g "$3" -u critical --transient "$1" "$2" || exit 0\n' +
+      'omarchy-notification-send --app-name "Secure Boot Monitor" -g "$3" -u critical --transient "$1" "$2" || exit 0\n' +
       'printf %s "$boot" > "$marker"',
       "secure-boot-notify", strings.t("notify." + firmware.state + ".title"),
       strings.t("notify." + firmware.state + ".body"),
@@ -258,12 +258,12 @@ BarWidget {
   function notifyOutcome() {
     if (outcome === "done") {
       notify.command = [
-        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌾", "-u", "normal", "--transient",
+        "omarchy-notification-send", "--app-name", "Secure Boot Monitor", "-g", "󰌾", "-u", "normal", "--transient",
         strings.t("notify.fixed"), strings.t("notify.fixedBody")
       ]
     } else if (outcome === "failed") {
       notify.command = [
-        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌿", "-u", "critical", "--transient",
+        "omarchy-notification-send", "--app-name", "Secure Boot Monitor", "-g", "󰌿", "-u", "critical", "--transient",
         strings.t("notify.repairFailed"), failure !== "" ? failure : strings.t("repair.failedHint")
       ]
     } else {

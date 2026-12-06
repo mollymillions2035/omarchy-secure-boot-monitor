@@ -1,4 +1,4 @@
-# Omarchy Secure Boot widget
+# Omarchy Secure Boot Monitor
 
 A bar widget for the Omarchy shell that shows UEFI Secure Boot state from
 efivarfs, alerts when the firmware stops enforcing it, and re-enrols the
@@ -65,16 +65,16 @@ omarchy restart shell
 First-time placement, if the widget is not on the bar yet:
 
 ```sh
-omarchy plugin enable user.secure-boot
-omarchy bar put user.secure-boot --section right   # or wherever it should sit
+omarchy plugin enable user.secure-boot-monitor
+omarchy bar put user.secure-boot-monitor --section right   # or wherever it should sit
 ```
 
 Check and test after changes:
 
 ```sh
-omarchy plugin validate ~/Work/omarchy-secure-boot
-node --test ~/Work/omarchy-secure-boot/tests/
-omarchy agent look plugin ~/Work/omarchy-secure-boot --set previewState=lapsed
+omarchy plugin validate ~/Work/omarchy-secure-boot-monitor
+node --test ~/Work/omarchy-secure-boot-monitor/tests/
+omarchy agent look plugin ~/Work/omarchy-secure-boot-monitor --set previewState=lapsed
 ```
 
 Edits in this repository do not affect the running widget until `./install.sh`
@@ -88,4 +88,4 @@ copies them over and the shell restarts.
   `omarchy-boot-secure`'s own root-only marker, which the widget cannot read.
 - Omarchy bar widgets can be dragged off the bar (4 px starts a drag, releasing
   past the edge removes it). If the icon disappears, put it back with
-  `omarchy bar put user.secure-boot --section right`.
+  `omarchy bar put user.secure-boot-monitor --section right`.
