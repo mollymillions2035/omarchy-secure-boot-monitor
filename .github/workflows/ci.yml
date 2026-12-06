@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to the same ref supersedes the run in flight.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # No npm install: the suite uses only the node standard library.
+      # The `omarchy plugin validate` test skips itself when omarchy is absent.
+      - run: node --test tests/
+
+  lint:
+    name: qmllint (informational)
+    runs-on: ubuntu-latest
+    # The shell's own QML types are not on the import path here, so this emits
+    # many unresolved-type warnings. Informational only: never blocks a merge.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y qt6-declarative-dev
+      # Prints qmllint output for humans to read. Qt installs qmllint outside
+      # PATH on Ubuntu (/usr/lib/qt6/bin), hence the fallback.
+      - run: |
+          QMLLINT="$(command -v qmllint || echo /usr/lib/qt6/bin/qmllint)"
+          "$QMLLINT" -I /usr/share/omarchy/shell ./*.qml || true
