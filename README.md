@@ -57,6 +57,11 @@ The icon then turns into the yellow lock-with-clock and the card offers
 **Reboot now**, which runs `omarchy-system reboot` — the same action as
 System → Reboot in the Omarchy menu.
 
+Repair is manual by design. The widget alerts when Secure Boot lapses, but
+it never re-enrolls keys or reboots on its own: writing firmware keys only
+happens when you press **Re-enroll**, behind an explicit password prompt,
+and the reboot only happens when you press **Reboot now**.
+
 ## Alerts
 
 - One critical notification per boot when Secure Boot lapses or is off.
