@@ -26,13 +26,20 @@ function efiBool(raw) {
 //
 // "lapsed" is the state a firmware visit leaves behind: the platform key is
 // gone, so the firmware sits in Setup Mode and verifies nothing.
+//
+// Audit Mode is checked before Setup Mode on purpose: the UEFI spec says
+// entering Audit Mode sets SetupMode=1 and clears the platform key, so an
+// audited firmware is in Setup Mode by design. Reading Setup Mode first would
+// call an intentionally audited system "lapsed" and offer to enroll keys,
+// which would move it out of Audit Mode into Deployed Mode.
 function classify(v) {
   var values = v || {}
   if (!values.uefi) return "unsupported"
   if (values.secureBoot !== 0 && values.secureBoot !== 1) return "unknown"
   if (values.setupMode !== 0 && values.setupMode !== 1) return "unknown"
+  if (values.auditMode === 1) return "audit"
   if (values.setupMode === 1) return "lapsed"
-  if (values.secureBoot === 1) return values.auditMode === 1 ? "audit" : "on"
+  if (values.secureBoot === 1) return "on"
   return "off"
 }
 
@@ -44,9 +51,9 @@ function known(state) {
 // The firmware's mode, as a catalog suffix under "mode.".
 function modeKey(v) {
   var values = v || {}
+  if (values.auditMode === 1) return "audit"
   if (values.setupMode === 1) return "setup"
   if (values.secureBoot !== 1) return "off"
-  if (values.auditMode === 1) return "audit"
   return values.deployedMode === 1 ? "deployed" : "user"
 }
 

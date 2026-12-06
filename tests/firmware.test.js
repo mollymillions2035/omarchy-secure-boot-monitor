@@ -57,6 +57,21 @@ test("modeKey matches the firmware's own wording", () => {
   assert.equal(Firmware.modeKey({ secureBoot: 1, auditMode: 0, deployedMode: 0 }), "user")
 })
 
+// An audited firmware is in Setup Mode by design (the UEFI spec sets
+// SetupMode=1 and clears the platform key when Audit Mode is entered), so
+// audit wins over the lapsed reading. Reported by the marketplace's
+// maintainer review; the regression cases pin it.
+test("classify reads an audited firmware as audit, never lapsed", () => {
+  assert.equal(Firmware.classify({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1 }), "audit")
+  assert.equal(Firmware.classify({ uefi: true, secureBoot: 1, setupMode: 1, auditMode: 1 }), "audit")
+  assert.equal(Firmware.modeKey({ secureBoot: 0, setupMode: 1, auditMode: 1 }), "audit")
+})
+
+test("classify still reads a plain Setup Mode firmware as lapsed", () => {
+  assert.equal(Firmware.classify({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0 }), "lapsed")
+  assert.equal(Firmware.classify({ uefi: true, secureBoot: 1, setupMode: 1, auditMode: 0 }), "lapsed")
+})
+
 test("known accepts only the states that describe firmware", () => {
   for (const state of ["on", "audit", "lapsed", "off"]) assert.equal(Firmware.known(state), true)
   for (const state of ["unsupported", "unknown", "", "lapsed "]) assert.equal(Firmware.known(state), false)
@@ -142,12 +157,16 @@ test("module exports the whole Firmware surface and nothing else", () => {
 
 test("classify follows the spec for every combination of the raw values", () => {
   const values = [-1, 0, 1, 2, undefined]
+  // Audit Mode is decided before Setup Mode: the UEFI spec says entering
+  // Audit Mode sets SetupMode=1 and clears the platform key, so an audited
+  // firmware sits in Setup Mode by design and must not read as lapsed.
   const expected = (uefi, secureBoot, setupMode, auditMode) => {
     if (!uefi) return "unsupported"
     if (secureBoot !== 0 && secureBoot !== 1) return "unknown"
     if (setupMode !== 0 && setupMode !== 1) return "unknown"
+    if (auditMode === 1) return "audit"
     if (setupMode === 1) return "lapsed"
-    if (secureBoot === 1) return auditMode === 1 ? "audit" : "on"
+    if (secureBoot === 1) return "on"
     return "off"
   }
   for (const uefi of [true, false])
