@@ -10,7 +10,6 @@
 # Usage
 #   tests/vm/lifecycle.sh
 #   VM_DIR="/path/to/omarchy_testing" tests/vm/lifecycle.sh
-#   VM_PASSWORD=secret tests/vm/lifecycle.sh     # only used if the session is locked
 #
 #   Run it from anywhere; the repo root is resolved from this script's path.
 #
@@ -43,12 +42,10 @@
 #   4. `omarchy plugin remove <id> --yes` drops the bar entry: it calls the
 #      shell's setPluginEnabled false, which rewrites shell.json before
 #      returning. `omarchy plugin add <local-path> --enable --yes` re-adds it.
-#   5. `omarchy restart shell` exits 1 with "Refusing to restart ... while the
-#      session is locked." The VM's idle lock (300s) easily trips between runs.
-#      When (and only when) the lock IPC says locked, this script unlocks by
-#      typing the harness password into the lock screen with wtype, then waits
-#      for the lock to clear. The harness README documents omarchy/omarchy;
-#      override with VM_PASSWORD. Nothing else touches the lock.
+#   5. The guest's idle lock is disabled at provision time (`shell.json` →
+#      `"idle": {"lock": 0}`; see the harness's provision/post-install.sh), so
+#      `omarchy restart shell` is never refused for a locked session. If it
+#      still refuses, the VM's provisioning is out of date — re-provision.
 #   6. `omarchy agent look plugin <dir>` exits 0 and prints "screenshot:" and
 #      "widget:" on stdout. It emits exactly one benign `jq: parse error` line
 #      on stderr; any other stderr line is treated as a failure.
@@ -60,7 +57,6 @@
 set -euo pipefail
 
 VM_DIR=${VM_DIR:-/home/user/Virtual Machines/omarchy_testing}
-VM_PASSWORD=${VM_PASSWORD:-omarchy}
 PLUGIN_ID=io.github.mollymillions2035.secure-boot-monitor
 GUEST_REPO_DIR=host-repo
 GUEST_SRC_NAME=omarchy-secure-boot-monitor
@@ -171,44 +167,10 @@ plugin_enabled() {
   fi
 }
 
-# `omarchy restart shell` refuses while the session is locked. Unlock only when
-# the lock IPC says locked, using the harness credentials and wtype (note 5).
-ensure_unlocked() {
-  local status locked uid wayland attempt
-  status=$(guest "OMARCHY_SHELL_IPC_TIMEOUT=2s omarchy-shell lock status 2>/dev/null") || status=""
-  locked=$(jq -r '.locked // false' <<<"$status" 2>/dev/null) || locked=unknown
-  if [[ $locked != true ]]; then
-    note "session lock: ${locked} (restart is allowed)"
-    return 0
-  fi
-
-  note "session is locked; unlocking it so omarchy restart shell is allowed"
-  guest "command -v wtype >/dev/null" ||
-    fail "the session is locked and wtype is not installed to unlock it"
-
-  uid=$(guest "id -u") || fail "could not read the guest uid"
-  wayland=$(guest "find /run/user/$uid -maxdepth 1 -name 'wayland-*' ! -name '*.lock' -printf '%f\\n' | head -1") ||
-    wayland=""
-  [[ -n $wayland ]] ||
-    fail "the session is locked and no Wayland socket was found under /run/user/$uid"
-
-  guest "export XDG_RUNTIME_DIR=/run/user/$uid WAYLAND_DISPLAY=$wayland; omarchy-shell lock wake >/dev/null 2>&1; sleep 1; wtype $(printf %q "$VM_PASSWORD") || exit 1; wtype -k Return || exit 1" ||
-    fail "typing the password into the lock screen failed (set VM_PASSWORD if the guest password is not the harness default)"
-
-  for attempt in $(seq 1 30); do
-    status=$(guest "OMARCHY_SHELL_IPC_TIMEOUT=2s omarchy-shell lock status 2>/dev/null") || status=""
-    locked=$(jq -r '.locked // true' <<<"$status" 2>/dev/null) || locked=true
-    if [[ $locked == false ]]; then
-      note "session unlocked with wtype"
-      return 0
-    fi
-    sleep 0.5
-  done
-  fail "the session is still locked after typing the password; set VM_PASSWORD if the guest password is not the harness default"
-}
-
 # omarchy agent look plugin, checking exit status, the stdout markers, and that
 # stderr contains nothing but the known benign jq theme-lookup error (note 6).
+# The guest's idle lock is disabled at provision time, so omarchy restart shell
+# below is never refused for a locked session.
 render_check() {
   local label=$1 out err shot widget
   if ! guest "omarchy agent look plugin $INSTALLED_DIR > /tmp/lifecycle-look.out 2> /tmp/lifecycle-look.err"; then
@@ -360,7 +322,6 @@ enabled=$(plugin_enabled) || fail "could not read omarchy plugin list"
   fail "$PLUGIN_ID is installed but omarchy plugin list says enabled=$enabled"
 note "omarchy plugin list: enabled"
 
-ensure_unlocked
 if ! restart_out=$(guest "omarchy restart shell" 2>&1); then
   printf '%s\n' "$restart_out" >&2
   fail "omarchy restart shell failed"
