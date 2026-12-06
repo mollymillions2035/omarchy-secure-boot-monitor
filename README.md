@@ -162,6 +162,12 @@ tests/          node --test coverage for Firmware.js
 - Omarchy bar widgets can be dragged off the bar. If the icon disappears, put
   it back with `omarchy bar put ...` above.
 
+## Credits
+
+Inspired by [azterisk.boot](https://plugins.omarchy.org/plugin.html?id=azterisk.boot),
+but deliberately smaller: this widget is only a monitor and a re-enroller,
+not a full Secure Boot setup tool.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
