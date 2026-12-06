@@ -220,7 +220,7 @@ BarWidget {
       '[ -n "$boot" ] || exit 0\n' +
       'marker="$d/secure-boot-notified"\n' +
       '[ "$(cat "$marker" 2>/dev/null)" = "$boot" ] && exit 0\n' +
-      'omarchy-notification-send --app-name "Secure Boot" -g "$3" -u critical "$1" "$2" || exit 0\n' +
+      'omarchy-notification-send --app-name "Secure Boot" -g "$3" -u critical --transient "$1" "$2" || exit 0\n' +
       'printf %s "$boot" > "$marker"',
       "secure-boot-notify", strings.t("notify." + firmware.state + ".title"),
       strings.t("notify." + firmware.state + ".body"),
@@ -258,12 +258,12 @@ BarWidget {
   function notifyOutcome() {
     if (outcome === "done") {
       notify.command = [
-        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌾", "-u", "normal",
+        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌾", "-u", "normal", "--transient",
         strings.t("notify.fixed"), strings.t("notify.fixedBody")
       ]
     } else if (outcome === "failed") {
       notify.command = [
-        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌿", "-u", "critical",
+        "omarchy-notification-send", "--app-name", "Secure Boot", "-g", "󰌿", "-u", "critical", "--transient",
         strings.t("notify.repairFailed"), failure !== "" ? failure : strings.t("repair.failedHint")
       ]
     } else {

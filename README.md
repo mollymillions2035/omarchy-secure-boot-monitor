@@ -33,8 +33,13 @@ action as System → Reboot in the Omarchy menu.
 - One critical notification per boot when Secure Boot is dropped or off.
 - A normal notification when keys are enrolled, a critical one if the repair
   fails.
-- When the firmware is healthy at startup, old alerts from a previous boot are
+- Alerts are sent as transient notifications: Omarchy does not persist them, so
+  they are never restored after a reboot and are not recorded in history. The
+  bar icon is the durable indicator.
+- When the firmware is healthy at startup, any alert left by an older build is
   dismissed, so a fixed problem does not keep reappearing.
+- In Omarchy, left-clicking a notification activates it; right-click dismisses
+  it.
 
 ## Layout
 
