@@ -21,10 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Omarchy ships Node 26 two ways: the Arch `nodejs` package in
-        # omarchy-base.packages (26.x at /usr/bin/node), and the menu's
-        # Install -> Development -> Node.js, which runs `mise use --global
-        # node` (latest, 26.x today). Pin to that major.
+        # Plugins never run under node — the widget is QML in the Quickshell
+        # engine — but the test suite does. The node an Omarchy system has is
+        # the Arch `nodejs` package shipped in omarchy-base.packages (26.13.1
+        # in a 4.6 install at /usr/bin/node). Pin CI to that major.
         node: [26]
     steps:
       - uses: actions/checkout@v4
