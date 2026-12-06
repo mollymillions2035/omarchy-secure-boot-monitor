@@ -1,5 +1,5 @@
 import QtQuick
-import qs.Commons
+import qs.Commons as Commons
 import "Firmware.js" as Firmware
 
 // The firmware's Secure Boot state, read straight from efivarfs: no process,
@@ -12,38 +12,38 @@ QtObject {
   // On a BIOS boot there is no efivarfs at all. This file is the cheapest
   // sign that this boot came through UEFI, even when the variables themselves
   // are restricted to root.
-  property WatchedFile platformSize: WatchedFile {
+  property Commons.WatchedFile platformSize: Commons.WatchedFile {
     path: "/sys/firmware/efi/fw_platform_size"
   }
 
-  property WatchedFile secureBootVar: WatchedFile {
+  property Commons.WatchedFile secureBootVar: Commons.WatchedFile {
     path: Firmware.efivarPath("SecureBoot")
   }
 
-  property WatchedFile setupModeVar: WatchedFile {
+  property Commons.WatchedFile setupModeVar: Commons.WatchedFile {
     path: Firmware.efivarPath("SetupMode")
   }
 
-  property WatchedFile auditModeVar: WatchedFile {
+  property Commons.WatchedFile auditModeVar: Commons.WatchedFile {
     path: Firmware.efivarPath("AuditMode")
   }
 
-  property WatchedFile deployedModeVar: WatchedFile {
+  property Commons.WatchedFile deployedModeVar: Commons.WatchedFile {
     path: Firmware.efivarPath("DeployedMode")
   }
 
   // In Setup Mode the platform key has been deleted, so this file is absent.
-  property WatchedFile platformKeyVar: WatchedFile {
+  property Commons.WatchedFile platformKeyVar: Commons.WatchedFile {
     path: Firmware.efivarPath("PK")
   }
 
   // Shown in the card only, so a short vendor and BIOS version identify whose
   // firmware this is when keys need re-enrolling.
-  property WatchedFile biosVendorFile: WatchedFile {
+  property Commons.WatchedFile biosVendorFile: Commons.WatchedFile {
     path: "/sys/class/dmi/id/bios_vendor"
   }
 
-  property WatchedFile biosVersionFile: WatchedFile {
+  property Commons.WatchedFile biosVersionFile: Commons.WatchedFile {
     path: "/sys/class/dmi/id/bios_version"
   }
 

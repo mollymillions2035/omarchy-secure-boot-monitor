@@ -1,14 +1,19 @@
 #!/bin/bash
-# Install this plugin into the Omarchy shell's plugin directory.
+# Install this checkout into a local Omarchy shell plugin directory.
 #
-# The repository is source only. The shell reads and runs the copy under
-# ~/.config/omarchy/plugins, so nothing here is read at runtime and git
-# operations never touch what the shell is executing.
+# For normal use, install from the published repository instead:
+#
+#   omarchy plugin add https://github.com/mollymillions2035/omarchy-secure-boot-monitor.git --enable
+#
+# This script exists for working on the plugin from a checkout. The shell runs
+# a copy under ~/.config/omarchy/plugins, so the repository is never read at
+# runtime and git operations never touch the code the shell is executing.
 
 set -euo pipefail
 
 src="$(cd "$(dirname "$0")" && pwd)"
-dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/user.secure-boot-monitor"
+id="$(jq -r '.id' "$src/manifest.json")"
+dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$id"
 
 mkdir -p "$dest"
 cp "$src/manifest.json" "$src/BarWidget.qml" "$src/Status.qml" "$src/Firmware.js" "$dest/"

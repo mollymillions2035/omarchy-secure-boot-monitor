@@ -1,91 +1,115 @@
-# Omarchy Secure Boot Monitor
+# Secure Boot Monitor
 
-A bar widget for the Omarchy shell that shows UEFI Secure Boot state from
-efivarfs, alerts when the firmware stops enforcing it, and re-enrols the
-Omarchy keys when a firmware setting change drops them.
+A bar widget for the Omarchy shell that watches UEFI Secure Boot, alerts when
+the firmware stops enforcing it, and re-enrolls the Omarchy keys when a BIOS
+update or settings change drops the platform key.
 
-## States
+![Secure Boot Monitor in the Omarchy bar](preview.png)
 
-| State | Glyph | Meaning |
+## Requirements
+
+- Omarchy 4.5 or newer, running the Omarchy shell on a UEFI system.
+- `efivarfs` mounted at `/sys/firmware/efi/efivars` (the default on UEFI
+  boots). On a legacy BIOS boot the widget shows an unsupported state instead
+  of failing.
+- `omarchy-boot-secure` and `pkexec` with Omarchy's polkit agent, both part of
+  a normal Omarchy install. They are used only when you press **Re-enroll**.
+
+No extra packages, background service, network access, or telemetry.
+
+## Install
+
+```sh
+omarchy plugin add https://github.com/mollymillions2035/omarchy-secure-boot-monitor.git --enable
+```
+
+If the widget does not appear on the bar, place it yourself:
+
+```sh
+omarchy bar put io.github.mollymillions2035.secure-boot-monitor --section right
+```
+
+## Usage
+
+The bar icon shows the current state:
+
+| State | Icon | Meaning |
 | --- | --- | --- |
-| `on` | lock | Secure Boot is enforcing. |
-| `audit` | lock-alert | Signatures are checked but unsigned images are not blocked. |
-| `lapsed` | open lock (red) | Platform key is gone; the firmware is in Setup Mode. |
-| `off` | lock-off (red) | Secure Boot is disabled. |
-| `pending` | lock-clock (yellow) | Keys were just enrolled; a reboot is needed to finish. |
-| `unknown` | lock-question (dim) | The firmware variables could not be read. |
-| `unsupported` | lock-question (dim) | This boot did not come through UEFI. |
+| `on` | closed lock | Secure Boot is enforcing. |
+| `audit` | lock with alert | Signatures are checked, but unsigned images are not blocked. |
+| `lapsed` | open lock, red | The platform key is gone and the firmware is in Setup Mode. |
+| `off` | lock off, red | Secure Boot is disabled. |
+| `pending` | lock with clock, yellow | Keys were just enrolled; reboot to finish. |
+| `unknown` | lock with question | The firmware variables could not be read. |
+| `unsupported` | lock with question | This boot did not come through UEFI. |
 
-Clicking the widget opens a card with the firmware mode, platform key and
-firmware version. In Setup Mode it offers **Re-enroll Omarchy keys**, which
-runs the same command as Omarchy's tooling:
+Click the icon for a card with the firmware mode, platform key, and firmware
+version. Right-click checks the firmware again.
+
+When the platform key is gone, the card offers **Re-enroll Omarchy keys**,
+which runs the same command as Omarchy's own tooling behind a polkit prompt:
 
 ```sh
 pkexec omarchy-boot-secure enable --yes
 ```
 
-with a polkit prompt labelled for the firmware-change case. In the `pending`
-state it offers **Reboot now**, which runs `omarchy-system reboot` — the same
-action as System → Reboot in the Omarchy menu.
+The icon then turns into the yellow lock-with-clock and the card offers
+**Reboot now**, which runs `omarchy-system reboot` — the same action as
+System → Reboot in the Omarchy menu.
 
 ## Alerts
 
-- One critical notification per boot when Secure Boot is dropped or off.
-- A normal notification when keys are enrolled, a critical one if the repair
-  fails.
-- Alerts are sent as transient notifications: Omarchy does not persist them, so
-  they are never restored after a reboot and are not recorded in history. The
-  bar icon is the durable indicator.
-- When the firmware is healthy at startup, any alert left by an older build is
-  dismissed, so a fixed problem does not keep reappearing.
-- In Omarchy, left-clicking a notification activates it; right-click dismisses
-  it.
+- One critical notification per boot when Secure Boot lapses or is off.
+- A normal notification when a repair succeeds, a critical one if it fails.
+- Alerts are transient, so Omarchy never restores them after a reboot or adds
+  them to notification history. The bar icon remains the durable indicator.
+- Left-clicking a notification activates it; right-click dismisses it.
 
-## Layout
+## Removal
+
+```sh
+omarchy plugin remove io.github.mollymillions2035.secure-boot-monitor
+```
+
+That removes the plugin and its bar entry. The two tiny state files under
+`~/.local/state/omarchy/` (`secure-boot-notified`, `secure-boot-notify.lock`,
+and `secure-boot-repair-pending`) can be deleted afterwards; they are recreated
+only if the plugin is installed again.
+
+## Development
+
+The repository is the source of truth; the running plugin is a copy under
+`~/.config/omarchy/plugins/`. From a checkout:
+
+```sh
+./install.sh              # validate and copy into the shell's plugin directory
+omarchy restart shell     # apply the copy
+
+node --test tests/        # parser and state classification tests
+omarchy plugin validate .
+qmllint -I "$OMARCHY_PATH/shell" ./*.qml
+```
+
+Layout:
 
 ```
 BarWidget.qml   bar widget, card, repair and notification flow
-Status.qml      efivarfs reader (SecureBoot, SetupMode, AuditMode, DeployedMode, PK)
-Firmware.js     pure parsing/classifying helpers
+Status.qml      efivarfs and DMI reader
+Firmware.js     pure parsing and classification helpers
 i18n/en.json    strings
 tests/          node --test coverage for Firmware.js
+install.sh      local development install
 ```
-
-## Install
-
-The repository is source only; the shell runs a copy under
-`~/.config/omarchy/plugins`, so nothing here is read at runtime. Install or
-update with:
-
-```sh
-./install.sh
-omarchy restart shell
-```
-
-First-time placement, if the widget is not on the bar yet:
-
-```sh
-omarchy plugin enable user.secure-boot-monitor
-omarchy bar put user.secure-boot-monitor --section right   # or wherever it should sit
-```
-
-Check and test after changes:
-
-```sh
-omarchy plugin validate ~/Work/omarchy-secure-boot-monitor
-node --test ~/Work/omarchy-secure-boot-monitor/tests/
-omarchy agent look plugin ~/Work/omarchy-secure-boot-monitor --set previewState=lapsed
-```
-
-Edits in this repository do not affect the running widget until `./install.sh`
-copies them over and the shell restarts.
 
 ## Notes
 
-- The `pending` marker is written to `~/.local/state/omarchy/secure-boot-repair-pending`
-  for the current boot ID only; the next boot ignores it. It is set for repairs
-  made through the widget. A repair run in a terminal leaves only
-  `omarchy-boot-secure`'s own root-only marker, which the widget cannot read.
-- Omarchy bar widgets can be dragged off the bar (4 px starts a drag, releasing
-  past the edge removes it). If the icon disappears, put it back with
-  `omarchy bar put user.secure-boot-monitor --section right`.
+- The pending-reboot marker records the current boot ID, so it clears itself
+  on the next boot. It is set for repairs made through the widget; a repair
+  run in a terminal leaves only `omarchy-boot-secure`'s root-only marker,
+  which the widget cannot read.
+- Omarchy bar widgets can be dragged off the bar. If the icon disappears, put
+  it back with `omarchy bar put ...` above.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

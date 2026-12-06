@@ -1,10 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "user.secure-boot-monitor",
+  "id": "io.github.mollymillions2035.secure-boot-monitor",
   "name": "Secure Boot Monitor",
   "version": "1.0.0",
-  "author": "user",
-  "description": "Shows whether UEFI Secure Boot is enforcing, and re-enrols the Omarchy keys when a firmware change drops them",
+  "author": "Molly Millions",
+  "license": "MIT",
+  "description": "Shows whether UEFI Secure Boot is enforcing, alerts when it lapses or is switched off, and re-enrolls the Omarchy keys when a firmware change drops them.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +14,7 @@
   },
   "barWidget": {
     "displayName": "Secure Boot Monitor",
-    "description": "Shows whether UEFI Secure Boot is enforcing, and repairs dropped keys",
+    "description": "Monitors UEFI Secure Boot and repairs dropped platform keys",
     "category": "System",
     "allowMultiple": false,
     "defaultSection": "right"

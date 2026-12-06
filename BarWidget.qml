@@ -1,7 +1,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Firmware.js" as Firmware
@@ -11,7 +10,7 @@ import "Firmware.js" as Firmware
 // same re-enrollment Omarchy's own tooling performs, then says to reboot.
 BarWidget {
   id: root
-  moduleName: "user.secure-boot-monitor"
+  moduleName: "io.github.mollymillions2035.secure-boot-monitor"
 
   // Set by `omarchy agent look plugin --set previewState=lapsed` to render a
   // state this machine is not in. It changes what is drawn, never what a
@@ -36,15 +35,15 @@ BarWidget {
     return (xdg !== "" ? xdg : home + "/.local/state") + "/omarchy"
   }
 
-  readonly property Status firmware: Status { id: firmware }
+  Status { id: firmware }
   readonly property bool previewing: previewState !== ""
 
   // The repair leaves a marker for this boot, so a shell restart before the
   // reboot still shows that Secure Boot is waiting for one.
-  property WatchedFile bootIdFile: WatchedFile {
+  property Commons.WatchedFile bootIdFile: Commons.WatchedFile {
     path: "/proc/sys/kernel/random/boot_id"
   }
-  property WatchedFile pendingFile: WatchedFile {
+  property Commons.WatchedFile pendingFile: Commons.WatchedFile {
     path: root.stateDir + "/secure-boot-repair-pending"
   }
   readonly property string bootId: String(bootIdFile.text || "").trim()
@@ -52,7 +51,7 @@ BarWidget {
     && String(pendingFile.text || "").trim() === bootId
   readonly property bool rebootPending: repairPending || markerPending
 
-  readonly property string state: previewing ? previewState : (rebootPending ? "pending" : firmware.state)
+  readonly property string secureState: previewing ? previewState : (rebootPending ? "pending" : firmware.state)
   // The firmware state under a pending reboot, for the details the card shows.
   readonly property string detailState: previewing
     ? (previewState === "pending" ? "on" : previewState)
@@ -63,7 +62,7 @@ BarWidget {
   readonly property bool shownHasPlatformKey: previewing ? previewState !== "lapsed" : firmware.hasPlatformKey
 
   readonly property color stateColor: {
-    switch (state) {
+    switch (secureState) {
     case "on": return Commons.Color.accent
     case "audit":
     case "pending": return Commons.Color.warning
@@ -74,15 +73,18 @@ BarWidget {
   }
 
   visible: true
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
+  // The icon button already flips its slot for a vertical bar. Follow the
+  // bar's thickness on every edge so the widget keeps the same bounds the
+  // button reports, whether the bar is horizontal or on the left or right.
+  implicitWidth: root.vertical ? root.barSize : button.implicitWidth
+  implicitHeight: root.vertical ? button.implicitHeight : root.barSize
 
-  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function close() { root.popupOpen = false }
 
   function iconFor(state) {
-    switch (state) {
+    switch (secureState) {
     case "on": return "󰌾"
     case "audit": return "󰣮"
     case "pending": return "󰥿"
@@ -95,7 +97,7 @@ BarWidget {
   // The variables the given state would have, so a preview's details agree
   // with the title above them.
   function previewValues(state) {
-    switch (state) {
+    switch (secureState) {
     case "on": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
     case "audit": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 1, deployedMode: 0 })
     case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })
@@ -108,10 +110,10 @@ BarWidget {
 
   function bodyText() {
     if (repairing) return strings.t("repair.busy")
-    if (state === "pending") return strings.t("body.pending")
+    if (secureState === "pending") return strings.t("body.pending")
     if (outcome === "done") return strings.t("repair.done")
-    if (state === "off") return shownHasPlatformKey ? strings.t("body.off") : strings.t("body.off.noKeys")
-    return strings.t("body." + state)
+    if (secureState === "off") return shownHasPlatformKey ? strings.t("body.off") : strings.t("body.off.noKeys")
+    return strings.t("body." + secureState)
   }
 
   readonly property var detailRows: {
@@ -130,10 +132,10 @@ BarWidget {
   // The keys were dropped and the firmware is waiting for new ones. Only then
   // does the card offer to write them; in every other mode the firmware
   // refuses, so pointing at its settings is the honest action.
-  readonly property bool canRepair: state === "lapsed"
+  readonly property bool canRepair: secureState === "lapsed"
   readonly property bool showRepair: canRepair && !repairing && outcome !== "done"
-  readonly property bool showSetup: state === "off" || state === "unknown" || (canRepair && outcome === "failed")
-  readonly property bool showReboot: state === "pending"
+  readonly property bool showSetup: secureState === "off" || secureState === "unknown" || (canRepair && outcome === "failed")
+  readonly property bool showReboot: secureState === "pending"
 
   function repairKeys() {
     if (repairing) return
@@ -210,6 +212,8 @@ BarWidget {
   // off until reboot cannot turn into a second, contradictory alert. flock
   // keeps two instances from both sending.
   function notifyState() {
+    // The preview state exists to look at, never to alert from.
+    if (previewing) return
     notify.command = [
       "bash", "-c",
       'd="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"\n' +
@@ -234,7 +238,8 @@ BarWidget {
   // healthy, take any of our alerts out of the deck and history.
   Timer {
     interval: 4000
-    running: !previewing && (firmware.state === "on" || firmware.state === "audit")
+    // Clear old alerts from the real firmware state even while previewing.
+    running: firmware.state === "on" || firmware.state === "audit"
     repeat: false
     onTriggered: root.dismissStaleAlerts()
   }
@@ -287,9 +292,9 @@ BarWidget {
         root.outcome = "done"
         root.repairPending = true
         root.markRebootPending()
-        root.firmware.refresh()
+        firmware.refresh()
         // The variables can be written a moment after the tool exits.
-        Qt.callLater(root.firmware.refresh)
+        Qt.callLater(firmware.refresh)
       } else if (exitCode === 126) {
         root.outcome = "dismissed"
       } else if (exitCode === 127) {
@@ -306,15 +311,15 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.iconFor(root.state)
-    active: root.state === "lapsed" || root.state === "off" || root.state === "audit" || root.state === "pending"
+    text: root.iconFor(root.secureState)
+    active: root.secureState === "lapsed" || root.secureState === "off" || root.secureState === "audit" || root.secureState === "pending"
     // Audit mode is on but not enforcing, and a pending reboot waits: a
     // caution, not the urgent red.
-    activeColor: (root.state === "audit" || root.state === "pending")
+    activeColor: (root.secureState === "audit" || root.secureState === "pending")
       ? Commons.Color.warning : (root.bar ? root.bar.urgent : Commons.Color.urgent)
     // Nothing was read, so draw the unknown state faint rather than alarming.
-    dimmed: root.state === "unknown" || root.state === "unsupported"
-    tooltipText: strings.t("tooltip." + root.state)
+    dimmed: root.secureState === "unknown" || root.secureState === "unsupported"
+    tooltipText: strings.t("tooltip." + root.secureState)
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.checkAgain()
       else root.popupOpen = !root.popupOpen
@@ -327,34 +332,34 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(320))
+    contentWidth: popup.fittedContentWidth(Commons.Style.space(320))
     contentHeight: popup.fittedContentHeight(column.implicitHeight)
 
     Column {
       id: column
       width: parent.width
-      spacing: Style.space(10)
+      spacing: Commons.Style.space(10)
 
       Row {
         width: parent.width
-        spacing: Style.space(10)
+        spacing: Commons.Style.space(10)
 
         Text {
           id: heroIcon
           textFormat: Text.PlainText
-          text: root.iconFor(root.state)
+          text: root.iconFor(root.secureState)
           color: root.stateColor
-          font.family: Style.font.family
-          font.pixelSize: Style.font.display
+          font.family: Commons.Style.font.family
+          font.pixelSize: Commons.Style.font.display
         }
 
         Text {
-          width: parent.width - heroIcon.width - Style.space(10)
+          width: parent.width - heroIcon.width - Commons.Style.space(10)
           textFormat: Text.PlainText
-          text: strings.t("title." + root.state)
+          text: strings.t("title." + root.secureState)
           color: Commons.Color.popups.text
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
+          font.family: Commons.Style.font.family
+          font.pixelSize: Commons.Style.font.subtitle
           font.bold: true
           wrapMode: Text.WordWrap
         }
@@ -365,39 +370,39 @@ BarWidget {
         textFormat: Text.PlainText
         text: root.bodyText()
         color: Commons.Color.muted
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.bodySmall
         wrapMode: Text.WordWrap
         lineHeight: 1.15
       }
 
       Column {
         width: parent.width
-        spacing: Style.space(3)
+        spacing: Commons.Style.space(3)
         visible: root.detailRows.length > 0
 
         Repeater {
           model: root.detailRows
           delegate: Row {
             width: parent.width
-            spacing: Style.space(8)
+            spacing: Commons.Style.space(8)
 
             Text {
               width: Math.round(parent.width * 0.4)
               textFormat: Text.PlainText
               text: modelData.label
               color: Commons.Color.muted
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.caption
               elide: Text.ElideRight
             }
             Text {
-              width: parent.width - Math.round(parent.width * 0.4) - Style.space(8)
+              width: parent.width - Math.round(parent.width * 0.4) - Commons.Style.space(8)
               textFormat: Text.PlainText
               text: modelData.value
               color: Commons.Color.popups.text
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
+              font.family: Commons.Style.font.family
+              font.pixelSize: Commons.Style.font.caption
               elide: Text.ElideRight
             }
           }
@@ -410,8 +415,8 @@ BarWidget {
         textFormat: Text.PlainText
         text: strings.t("repair.hint")
         color: Commons.Color.muted
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
         wrapMode: Text.WordWrap
         lineHeight: 1.15
       }
@@ -430,8 +435,8 @@ BarWidget {
         textFormat: Text.PlainText
         text: strings.t("repair." + root.outcome)
         color: Commons.Color.muted
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
         wrapMode: Text.WordWrap
       }
 
@@ -441,8 +446,8 @@ BarWidget {
         textFormat: Text.PlainText
         text: strings.t("repair.failed")
         color: Commons.Color.urgent
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.bodySmall
         wrapMode: Text.WordWrap
       }
 
@@ -452,8 +457,8 @@ BarWidget {
         textFormat: Text.PlainText
         text: root.failure
         color: Commons.Color.muted
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
         wrapMode: Text.WordWrap
       }
 
@@ -463,8 +468,8 @@ BarWidget {
         textFormat: Text.PlainText
         text: strings.t("repair.failedHint")
         color: Commons.Color.muted
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
+        font.family: Commons.Style.font.family
+        font.pixelSize: Commons.Style.font.caption
         wrapMode: Text.WordWrap
         lineHeight: 1.15
       }
