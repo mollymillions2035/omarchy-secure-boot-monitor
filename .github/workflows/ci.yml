@@ -29,7 +29,7 @@ jobs:
           node-version: ${{ matrix.node }}
       # No npm install: the suite uses only the node standard library.
       # The `omarchy plugin validate` test skips itself when omarchy is absent.
-      - run: node --test tests/
+      - run: node --test tests/*.test.js
 
   lint:
     name: qmllint (informational)
