@@ -32,8 +32,21 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       # No npm install: the suite uses only the node standard library.
-      # The `omarchy plugin validate` test skips itself when omarchy is absent.
       - run: node --test tests/*.test.js
+
+  # The real manifest validator is a self-contained bash script (bash + jq
+  # only), so CI can run exactly what the Omarchy shell's installer would run,
+  # without an Omarchy system. Pinned to an omarchy commit so it cannot drift.
+  validate:
+    name: omarchy plugin validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -fsSL -o /tmp/omarchy-plugin-validate \
+            https://raw.githubusercontent.com/omacom/omarchy/c517c7cd555d/bin/omarchy-plugin-validate
+          chmod +x /tmp/omarchy-plugin-validate
+          /tmp/omarchy-plugin-validate .
 
   lint:
     name: qmllint (informational)
