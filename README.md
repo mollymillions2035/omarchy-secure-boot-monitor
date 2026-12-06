@@ -4,7 +4,7 @@ A bar widget for the Omarchy shell that watches UEFI Secure Boot, alerts when
 the firmware stops enforcing it, and re-enrolls the Omarchy keys when a BIOS
 update or settings change drops the platform key.
 
-![The Secure Boot Monitor card when the platform key is missing](preview.png)
+<p align="center"><img src="preview.png" width="440" alt="The Secure Boot Monitor card when the platform key is missing"></p>
 
 ## Requirements
 
