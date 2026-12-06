@@ -140,10 +140,20 @@ function actionsFor(secureState, repairing, outcome) {
   return { repair: repair, setup: setup, reboot: reboot }
 }
 
-// Whether the repair may start: never twice at once, never on top of the
-// reboot it already asked for, and only while the keys are actually missing.
-function mayRepair(firmwareState, rebootPending, repairing) {
-  return !repairing && !rebootPending && firmwareState === "lapsed"
+// Whether the repair may start. It re-checks the raw firmware, never a state
+// string: the state can be a preview, and Setup Mode alone is not enough to
+// write keys. A repair runs only on a UEFI firmware that really is in Setup
+// Mode, that is not in Audit Mode (which also sits in Setup Mode by design),
+// and whose platform key really is absent. A Setup Mode firmware whose key has
+// reappeared is not repair-eligible. SecureBoot is deliberately not consulted:
+// a lapsed machine can still report a stale 1, as classify's "lapsed even if a
+// stale value says on" case pins.
+function mayRepair(values, hasPlatformKey, rebootPending, repairing) {
+  if (repairing || rebootPending) return false
+  if (!values || values.uefi !== true) return false
+  if (values.setupMode !== 1) return false
+  if (values.auditMode === 1) return false
+  return hasPlatformKey === false
 }
 
 // What a finished repair reports. A dismissed or refused polkit prompt leaves

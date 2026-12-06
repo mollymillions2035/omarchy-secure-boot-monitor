@@ -140,15 +140,55 @@ test("actionsFor offers nothing for a healthy or unsupported firmware", () => {
   assert.deepEqual(Firmware.actionsFor("unsupported", false, ""), { repair: false, setup: false, reboot: false })
 })
 
-test("mayRepair allows only a lapsed firmware that is idle", () => {
-  assert.equal(Firmware.mayRepair("lapsed", false, false), true)
-  assert.equal(Firmware.mayRepair("lapsed", true, false), false)
-  assert.equal(Firmware.mayRepair("lapsed", false, true), false)
+// The repair decision works from the raw firmware values, never from a state
+// string: the state can be a preview, and Audit Mode also sits in Setup Mode
+// by design. Each case below names one input that must refuse on its own.
+const lapsedValues = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0 }
+
+test("mayRepair allows a plain Setup Mode firmware with the key gone", () => {
+  assert.equal(Firmware.mayRepair(lapsedValues, false, false, false), true)
 })
 
-test("mayRepair refuses every other state", () => {
-  for (const state of ["on", "off", "unknown", "unsupported", "", "pending"])
-    assert.equal(Firmware.mayRepair(state, false, false), false)
+test("mayRepair refuses while a repair runs or a reboot waits", () => {
+  assert.equal(Firmware.mayRepair(lapsedValues, false, false, true), false)
+  assert.equal(Firmware.mayRepair(lapsedValues, false, true, false), false)
+})
+
+test("mayRepair refuses values it cannot trust", () => {
+  for (const values of [null, undefined, {}])
+    assert.equal(Firmware.mayRepair(values, false, false, false), false)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, uefi: false }, false, false, false), false)
+})
+
+test("mayRepair refuses a firmware that is not in Setup Mode", () => {
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: 0 }, false, false, false), false)
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, setupMode: -1 }, false, false, false), false)
+})
+
+test("mayRepair refuses an audited firmware even though it sits in Setup Mode", () => {
+  // Audit Mode sets SetupMode=1 and clears the platform key, so every other
+  // raw check says repairable. Enrolling keys would silently move an
+  // intentionally audited system to Deployed Mode, so audit must refuse.
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 1 }, false, false, false), false)
+})
+
+test("mayRepair refuses while a platform key is present", () => {
+  // A Setup Mode system whose platform key has reappeared wants no new key.
+  assert.equal(Firmware.mayRepair(lapsedValues, true, false, false), false)
+})
+
+test("mayRepair ignores a stale SecureBoot value in Setup Mode", () => {
+  // Pinned: Setup Mode, audit off and no platform key is repair-eligible even
+  // when SecureBoot still reports 1, the same stale value classify tolerates.
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, secureBoot: 1 }, false, false, false), true)
+})
+
+test("the reported audit values are neither lapsed nor repairable", () => {
+  // The maintainer's regression values: AuditMode=1 also sets SetupMode=1, so
+  // classify must call it audit and the repair must refuse it at the raw layer.
+  const values = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1 }
+  assert.equal(Firmware.classify(values), "audit")
+  assert.equal(Firmware.mayRepair(values, false, false, false), false)
 })
 
 test("outcomeFor names the polkit exits and calls the rest a failure", () => {

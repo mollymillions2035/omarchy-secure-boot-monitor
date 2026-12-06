@@ -117,9 +117,10 @@ BarWidget {
   readonly property bool showReboot: actionFlags.reboot
 
   function repairKeys() {
-    // The preview state is for looking, not for acting: this asks the
-    // firmware itself.
-    if (!Firmware.mayRepair(firmware.state, rebootPending, repairing)) return
+    // The card's offer is display-level (and a preview or a stale read can
+    // drive it), so the click re-verifies the raw firmware values before
+    // anything runs. The preview state is for looking, not for acting.
+    if (!Firmware.mayRepair(firmware.values, firmware.hasPlatformKey, rebootPending, repairing)) return
     outcome = ""
     failure = ""
     repairing = true
