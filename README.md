@@ -62,6 +62,12 @@ it never re-enrolls keys or reboots on its own: writing firmware keys only
 happens when you press **Re-enroll**, behind an explicit password prompt,
 and the reboot only happens when you press **Reboot now**.
 
+Enabling Secure Boot on a fresh install is Omarchy's own process, not this
+plugin's: run `omarchy-boot-secure enable` (see Omarchy's documentation),
+then install the widget. The widget watches the result and re-enrolls the
+keys if a later firmware change drops them; it does not set Secure Boot up
+from scratch.
+
 ## Alerts
 
 - One critical notification per boot when Secure Boot lapses or is off.
