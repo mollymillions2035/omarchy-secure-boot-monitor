@@ -79,14 +79,52 @@ only if the plugin is installed again.
 ## Development
 
 The repository is the source of truth. The installed plugin is a separate git
-clone under `~/.config/omarchy/plugins/`, so it never reads this checkout. To
-apply a change, push it and update the installed clone:
+clone under `~/.config/omarchy/plugins/`, so it never reads a working checkout.
+
+### Fork and branch
+
+Fork the repository on GitHub and clone your fork:
 
 ```sh
-git push
-omarchy plugin update io.github.mollymillions2035.secure-boot-monitor
-omarchy restart shell     # if the update did not reload it
+gh repo fork mollymillions2035/omarchy-secure-boot-monitor --clone
+cd omarchy-secure-boot-monitor
+git remote add upstream https://github.com/mollymillions2035/omarchy-secure-boot-monitor.git
+git switch -c fix/short-description
 ```
+
+Commit the change, run the checks below, then push the branch and open a pull
+request against `main`:
+
+```sh
+git push -u origin fix/short-description
+gh pr create --repo mollymillions2035/omarchy-secure-boot-monitor --base main
+```
+
+If you have write access to the repository, you can push a branch there
+instead of to a fork; the pull request is the same. While the repository is
+private, only accounts with access can fork it.
+
+Keep a fork current with:
+
+```sh
+gh repo sync <your-name>/omarchy-secure-boot-monitor \
+  --source mollymillions2035/omarchy-secure-boot-monitor
+```
+
+### Test your branch
+
+The plugin id is fixed, so only one copy can be installed at a time. To run
+your fork instead of the upstream plugin:
+
+```sh
+omarchy plugin remove io.github.mollymillions2035.secure-boot-monitor
+omarchy plugin add https://github.com/<your-name>/omarchy-secure-boot-monitor.git --enable
+omarchy restart shell
+```
+
+`omarchy plugin update io.github.mollymillions2035.secure-boot-monitor` follows
+the repository the installed clone came from, so it keeps tracking your fork
+until you remove it and add the upstream URL again.
 
 For a quick uncommitted experiment, edit the installed clone directly and
 restart the shell. Discard those edits with `git -C <plugin-dir> checkout -- .`
