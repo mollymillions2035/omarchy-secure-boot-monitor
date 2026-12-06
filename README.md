@@ -78,15 +78,23 @@ only if the plugin is installed again.
 
 ## Development
 
-The repository is the source of truth; the running plugin is a copy under
-`~/.config/omarchy/plugins/`. Normal installs do not use this script: `omarchy
-plugin add` clones the repository directly into that directory. From a
-checkout:
+The repository is the source of truth. The installed plugin is a separate git
+clone under `~/.config/omarchy/plugins/`, so it never reads this checkout. To
+apply a change, push it and update the installed clone:
 
 ```sh
-./dev-install.sh          # validate and copy into the shell's plugin directory
-omarchy restart shell     # apply the copy
+git push
+omarchy plugin update io.github.mollymillions2035.secure-boot-monitor
+omarchy restart shell     # if the update did not reload it
+```
 
+For a quick uncommitted experiment, edit the installed clone directly and
+restart the shell. Discard those edits with `git -C <plugin-dir> checkout -- .`
+before updating again.
+
+Checks:
+
+```sh
 node --test tests/        # parser and state classification tests
 omarchy plugin validate .
 qmllint -I "$OMARCHY_PATH/shell" ./*.qml
@@ -100,7 +108,6 @@ Status.qml      efivarfs and DMI reader
 Firmware.js     pure parsing and classification helpers
 i18n/en.json    strings
 tests/          node --test coverage for Firmware.js
-dev-install.sh  local development install
 ```
 
 ## Notes
