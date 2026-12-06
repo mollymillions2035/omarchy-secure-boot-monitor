@@ -5,8 +5,8 @@ import qs.Commons as Commons
 import qs.Ui
 import "Firmware.js" as Firmware
 
-// Secure Boot, live in the bar. When a firmware visit drops the platform key,
-// the firmware sits in Setup Mode and verifies nothing; the card offers the
+// Secure Boot, live in the bar. When the platform key is gone, the firmware
+// sits in Setup Mode and verifies nothing; the card offers the
 // same re-enrollment Omarchy's own tooling performs, then says to reboot.
 BarWidget {
   id: root

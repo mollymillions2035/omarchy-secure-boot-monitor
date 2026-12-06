@@ -24,8 +24,9 @@ function efiBool(raw) {
 
 // One of: unsupported, unknown, lapsed, on, audit, off.
 //
-// "lapsed" is the state a firmware visit leaves behind: the platform key is
-// gone, so the firmware sits in Setup Mode and verifies nothing.
+// "lapsed" is the state where the platform key is gone: the firmware sits in
+// Setup Mode and verifies nothing. The cause is not knowable from the
+// variables, so nothing here may claim one.
 //
 // Audit Mode is checked before Setup Mode on purpose: the UEFI spec says
 // entering Audit Mode sets SetupMode=1 and clears the platform key, so an
