@@ -28,6 +28,12 @@
 #              the shell is restarted, and the widget must show pending; a
 #              reboot then makes the stale marker stop matching and the widget
 #              must return to on.
+#     activation
+#              with the firmware already in Setup Mode, removing the
+#              secure_boot line from /var/lib/omarchy/boot/state must show the
+#              muted not-set-up render and send no alert; secure_boot=enabled
+#              must alert on the same firmware, and secure_boot=off must keep
+#              the lapsed render but suppress the alert.
 #
 #   If the host tool cannot be installed or the edited store does not take
 #   effect, lapsed/off are SKIPPED as manual items (see
@@ -681,7 +687,113 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. AUDIT, synthetic Audit Mode
+# 4. ACTIVATION, decided by Omarchy's boot store
+# ---------------------------------------------------------------------------
+
+begin "ACTIVATION (no secure_boot line)"
+
+activation_ok=0
+activation_backup=0
+if ((lapsed_ok)); then
+  note "backing up /var/lib/omarchy/boot/state"
+  if guest "sudo cp -a /var/lib/omarchy/boot/state /tmp/state.activation-backup"; then
+    activation_backup=1
+    # A fresh install has no secure_boot line. The firmware here is really in
+    # Setup Mode, the exact state that must not be read as a lapse before the
+    # user has enabled Secure Boot through Omarchy.
+    if guest "sudo grep -v '^secure_boot=' /var/lib/omarchy/boot/state > /tmp/state.unconfigured" &&
+      guest "sudo install -m0644 -o root -g root /tmp/state.unconfigured /var/lib/omarchy/boot/state"; then
+      guest "rm -f \$HOME/.local/state/omarchy/secure-boot-notified" || true
+      if guest "omarchy restart shell" >/dev/null 2>&1 && wait_shell; then
+        # The notify timer is 2.5 s after the shell comes up; give it room.
+        sleep 6
+        marker=$(guest "cat \$HOME/.local/state/omarchy/secure-boot-notified 2>/dev/null") || marker=""
+        if render_and_compare unconfigured; then
+          if [[ -z $marker ]]; then
+            pass "no secure_boot line: live render matches tests/golden/unconfigured.png and no alert was sent ($RENDER_NOTE)"
+            activation_ok=1
+          else
+            fail_state "an unconfigured machine sent an alert (marker=$marker)"
+          fi
+        else
+          fail_state "$RENDER_NOTE"
+        fi
+      else
+        fail_state "omarchy restart shell failed after removing the secure_boot line"
+      fi
+    else
+      fail_state "could not remove the secure_boot line from the guest boot store"
+    fi
+  else
+    fail_state "could not back up the guest boot-store state file"
+  fi
+else
+  skip_state "Setup Mode was not reached in this run"
+  manual_item "activation: remove the secure_boot line from /var/lib/omarchy/boot/state, restart the shell, and check the muted icon with no alert"
+fi
+
+begin "ACTIVATION (deliberate disable)"
+
+if ((activation_ok)); then
+  # First prove the same lapsed firmware does alert once Omarchy records the
+  # opt-in. The backup was taken with secure_boot=enabled.
+  guest "sudo install -m0644 -o root -g root /tmp/state.activation-backup /var/lib/omarchy/boot/state" || true
+  guest "rm -f \$HOME/.local/state/omarchy/secure-boot-notified" || true
+  enabled_alert=0
+  if guest "omarchy restart shell" >/dev/null 2>&1 && wait_shell; then
+    for attempt in $(seq 1 30); do
+      marker=$(guest "cat \$HOME/.local/state/omarchy/secure-boot-notified 2>/dev/null") || marker=""
+      if [[ -n $marker ]]; then
+        enabled_alert=1
+        break
+      fi
+      sleep 1
+    done
+  fi
+
+  # Now a deliberate disable. The widget stays active and shows lapsed, but
+  # must not announce it.
+  if guest "sudo rm -f /tmp/state.off" &&
+    guest "sudo grep -v '^secure_boot=' /var/lib/omarchy/boot/state | sudo tee /tmp/state.off >/dev/null" &&
+    guest "echo secure_boot=off | sudo tee -a /tmp/state.off >/dev/null" &&
+    guest "sudo install -m0644 -o root -g root /tmp/state.off /var/lib/omarchy/boot/state"; then
+    guest "rm -f \$HOME/.local/state/omarchy/secure-boot-notified" || true
+    if guest "omarchy restart shell" >/dev/null 2>&1 && wait_shell; then
+      sleep 6
+      marker=$(guest "cat \$HOME/.local/state/omarchy/secure-boot-notified 2>/dev/null") || marker=""
+      if render_and_compare lapsed; then
+        if ((enabled_alert)) && [[ -z $marker ]]; then
+          pass "secure_boot=off keeps monitoring (lapsed render) but suppresses the critical alert ($RENDER_NOTE)"
+        elif ((!enabled_alert)); then
+          fail_state "secure_boot=enabled did not alert on the same lapsed firmware, so the suppression test is meaningless"
+        else
+          fail_state "a deliberate disable still sent an alert (marker=$marker)"
+        fi
+      else
+        fail_state "$RENDER_NOTE"
+      fi
+    else
+      fail_state "omarchy restart shell failed with secure_boot=off"
+    fi
+  else
+    fail_state "could not set secure_boot=off in the guest boot store"
+  fi
+else
+  skip_state "the unconfigured render did not pass"
+fi
+
+# Put the machine back the way the rest of the script expects, whether the
+# checks above passed or not. A failed activation test must not leave the
+# state file driving the later firmware-state renders.
+if ((activation_backup)); then
+  guest "sudo install -m0644 -o root -g root /tmp/state.activation-backup /var/lib/omarchy/boot/state" || warn "could not restore the boot-store state file"
+  guest "rm -f \$HOME/.local/state/omarchy/secure-boot-notified" || true
+  guest "omarchy restart shell" >/dev/null 2>&1 || true
+  wait_shell || warn "the shell did not come back after restoring the boot-store state"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. AUDIT, synthetic Audit Mode
 # ---------------------------------------------------------------------------
 
 begin "AUDIT (synthetic Audit Mode)"
@@ -717,7 +829,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 5. OFF, from a keys-present snapshot
+# 6. OFF, from a keys-present snapshot
 # ---------------------------------------------------------------------------
 
 begin "OFF (real firmware)"
@@ -790,7 +902,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. PENDING marker, and its self-clearing reboot
+# 7. PENDING marker, and its self-clearing reboot
 # ---------------------------------------------------------------------------
 
 begin "PENDING (repair marker, shell restart)"
@@ -848,7 +960,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. restore secureboot-on and leave the VM running with the plugin installed
+# 8. restore secureboot-on and leave the VM running with the plugin installed
 # ---------------------------------------------------------------------------
 
 begin "restore secureboot-on"
