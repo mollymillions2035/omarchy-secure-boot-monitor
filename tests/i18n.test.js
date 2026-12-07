@@ -22,7 +22,7 @@ const sourceText = CONSUMERS
 
 // The states the widget can show, the modes the firmware reports, and the
 // families the card assembles from a prefix plus a suffix.
-const STATES = ["on", "audit", "lapsed", "off", "pending", "unknown", "unsupported"]
+const STATES = ["on", "audit", "lapsed", "off", "pending", "unknown", "unsupported", "unconfigured"]
 const MODES = ["setup", "audit", "off", "deployed", "user"]
 
 const TOOLTIP = STATES.map((state) => "tooltip." + state)
@@ -149,7 +149,7 @@ test("every dynamic prefix is a known family", () => {
   assert.deepEqual(unknown, [], "unexpected concatenated family")
 })
 
-test("tooltip, title and body cover all seven states", () => {
+test("tooltip, title and body cover every state", () => {
   for (const state of STATES) {
     assert.ok(keySet.has("tooltip." + state), "tooltip." + state)
     assert.ok(keySet.has("title." + state), "title." + state)

@@ -3,6 +3,12 @@
 // EFI global variable namespace (EFI_GLOBAL_VARIABLE).
 var GUID = "8be4df61-93ca-11d2-aa0d-00e098032b8c"
 
+// Omarchy's boot-store state file. It is root-owned and world-readable, and
+// records whether Secure Boot was enabled through Omarchy's own tooling. A
+// fresh install has no secure_boot line; enable writes "enabled", a deliberate
+// disable writes "off".
+var BOOT_STATE_PATH = "/var/lib/omarchy/boot/state"
+
 // Longest firmware string kept for display; anything past this is elided.
 var LABEL_LIMIT = 40
 
@@ -22,7 +28,42 @@ function efiBool(raw) {
   return value === 0 || value === 1 ? value : -1
 }
 
-// One of: unsupported, unknown, lapsed, on, audit, off.
+// The value of one KEY=value line in Omarchy's boot-store state file. The file
+// keeps one key per line, and its readers take the last occurrence (see
+// omarchy-boot-sync's kv_get), so a rewritten file can never make an older
+// line win. Returns "" when the key is absent, which is the fresh-install
+// state: Omarchy has never enabled Secure Boot there.
+function bootStateValue(raw, key) {
+  var name = String(key || "")
+  if (name === "") return ""
+  var text = raw === null || raw === undefined ? "" : String(raw)
+  var lines = text.split("\n")
+  var value = ""
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    if (line.slice(0, name.length + 1) !== name + "=") continue
+    value = line.slice(name.length + 1)
+  }
+  return value.trim().slice(0, 32)
+}
+
+// Whether Omarchy has opted this machine into Secure Boot. Both "enabled" and
+// "off" mean the user ran Omarchy's setup at least once: "off" is only written
+// by a deliberate disable, so a later lapse must still be watched. An absent
+// key (a fresh install) is not an opt-in.
+function optedIn(value) {
+  return value === "enabled" || value === "off"
+}
+
+// Whether a state is worth a critical alert. A deliberate disable is shown in
+// the bar and card but not announced: the user just chose it. A lapse while
+// Omarchy still records Secure Boot as enabled is announced.
+function shouldNotify(omarchyValue, secureState) {
+  if (omarchyValue !== "enabled") return false
+  return secureState === "lapsed" || secureState === "off"
+}
+
+// One of: unsupported, unknown, lapsed, on, audit, off, pending.
 //
 // "lapsed" is the state where the platform key is gone: the firmware sits in
 // Setup Mode and verifies nothing. The cause is not knowable from the
@@ -43,6 +84,18 @@ function classify(v) {
   if (values.setupMode === 1) return "lapsed"
   if (values.secureBoot === 1) return "on"
   return "off"
+}
+
+// The state after the platform key is taken into account. Setup Mode with a
+// key still present means this boot just enrolled it and the firmware leaves
+// Setup Mode at the next boot (HP and ASUS firmware do this); it is not a
+// dropped-key lapse. Some firmware reports the key until that boot, so the
+// distinction has to come from the key, not from a marker the plugin cannot
+// read. Audit Mode still wins, since entering it clears the key by design.
+function stateFor(values, hasPlatformKey) {
+  var state = classify(values)
+  if (state === "lapsed" && hasPlatformKey === true) return "pending"
+  return state
 }
 
 // Whether the state says anything about the firmware's own mode.
@@ -92,6 +145,7 @@ function iconFor(state) {
   case "pending": return "󰥿"
   case "lapsed": return "󰌿"
   case "off": return "󱙱"
+  case "unconfigured": return "\u{F16B2}"
   default: return "󰣯"
   }
 }
@@ -107,6 +161,7 @@ function previewValues(state) {
   case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })
   case "off": return ({ uefi: true, secureBoot: 0, setupMode: 0, auditMode: 0, deployedMode: 0 })
   case "pending": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
+  case "unconfigured": return ({ uefi: true, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
   case "unsupported": return ({ uefi: false, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
   default: return ({ uefi: true, secureBoot: -1, setupMode: -1, auditMode: -1, deployedMode: -1 })
   }
@@ -120,6 +175,7 @@ function stateColorName(state) {
   case "pending": return "warning"
   case "lapsed":
   case "off": return "urgent"
+  case "unconfigured":
   default: return "muted"
   }
 }
@@ -144,7 +200,7 @@ function bodyKey(repairing, secureState, outcome, hasPlatformKey) {
 function actionsFor(secureState, repairing, outcome) {
   var keysMissing = secureState === "lapsed" || secureState === "audit"
   var repair = keysMissing && !repairing && outcome !== "done"
-  var setup = secureState === "off" || secureState === "unknown" || (keysMissing && outcome === "failed")
+  var setup = secureState === "off" || secureState === "unconfigured" || secureState === "unknown" || (keysMissing && outcome === "failed")
   var reboot = secureState === "pending"
   return { repair: repair, setup: setup, reboot: reboot }
 }
@@ -208,8 +264,8 @@ function isMarkerPending(bootId, pendingText) {
 
 if (typeof module !== "undefined") {
   module.exports = {
-    GUID, LABEL_LIMIT, efivarPath, efiBool, classify, known, modeKey, cleanLabel, lastLine,
-    iconFor, previewValues, stateColorName, bodyKey, actionsFor, repairKey, mayRepair, outcomeFor,
-    isMarkerPending
+    GUID, BOOT_STATE_PATH, LABEL_LIMIT, efivarPath, efiBool, bootStateValue, optedIn, shouldNotify,
+    classify, stateFor, known, modeKey, cleanLabel, lastLine, iconFor, previewValues, stateColorName,
+    bodyKey, actionsFor, repairKey, mayRepair, outcomeFor, isMarkerPending
   }
 }
