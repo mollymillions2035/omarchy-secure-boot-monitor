@@ -31,8 +31,9 @@ function efiBool(raw) {
 // Audit Mode is checked before Setup Mode on purpose: the UEFI spec says
 // entering Audit Mode sets SetupMode=1 and clears the platform key, so an
 // audited firmware is in Setup Mode by design. Reading Setup Mode first would
-// call an intentionally audited system "lapsed" and offer to enroll keys,
-// which would move it out of Audit Mode into Deployed Mode.
+// lose that fact and call it "lapsed". The card keeps the distinction so its
+// repair copy can say plainly that enrolling the platform key leaves Audit
+// Mode for Deployed Mode.
 function classify(v) {
   var values = v || {}
   if (!values.uefi) return "unsupported"
@@ -100,7 +101,9 @@ function iconFor(state) {
 function previewValues(state) {
   switch (state) {
   case "on": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
-  case "audit": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 1, deployedMode: 0 })
+  // Audit Mode implies Setup Mode and a missing platform key, and SecureBoot
+  // is 0 while the firmware is auditing (UEFI spec 32.3.3).
+  case "audit": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1, deployedMode: 0 })
   case "lapsed": return ({ uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0, deployedMode: 0 })
   case "off": return ({ uefi: true, secureBoot: 0, setupMode: 0, auditMode: 0, deployedMode: 0 })
   case "pending": return ({ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 })
@@ -128,33 +131,52 @@ function bodyKey(repairing, secureState, outcome, hasPlatformKey) {
   if (secureState === "pending") return "body.pending"
   if (outcome === "done") return "repair.done"
   if (secureState === "off") return hasPlatformKey ? "body.off" : "body.off.noKeys"
+  // Audit Mode clears the platform key, so that variant says the key is gone
+  // and that re-enrolling it leaves Audit Mode.
+  if (secureState === "audit") return hasPlatformKey ? "body.audit" : "body.audit.noKeys"
   return "body." + secureState
 }
 
-// Which buttons a state offers: the repair only while the keys are missing and
+// Which buttons a state offers: the repair while the keys are missing and
 // before it has succeeded, setup for every mode the firmware refuses to repair,
-// and reboot while one is waiting.
+// and reboot while one is waiting. Audit Mode clears the platform key too, so
+// it offers the same repair, labelled with the Audit Mode consequence.
 function actionsFor(secureState, repairing, outcome) {
-  var repair = secureState === "lapsed" && !repairing && outcome !== "done"
-  var setup = secureState === "off" || secureState === "unknown" || (secureState === "lapsed" && outcome === "failed")
+  var keysMissing = secureState === "lapsed" || secureState === "audit"
+  var repair = keysMissing && !repairing && outcome !== "done"
+  var setup = secureState === "off" || secureState === "unknown" || (keysMissing && outcome === "failed")
   var reboot = secureState === "pending"
   return { repair: repair, setup: setup, reboot: reboot }
+}
+
+// The catalog key for the repair action, its hint, or the polkit reason. Audit
+// Mode gets its own copy because the enrollment leaves Audit Mode.
+function repairKey(secureState, part) {
+  return "repair." + part + (secureState === "audit" ? ".audit" : "")
 }
 
 // Whether the repair may start. It works from the raw firmware values and the
 // per-variable read outcomes, never from a state string: the state can be a
 // preview, and Setup Mode alone is not enough to write keys. A repair runs only
 // on a UEFI firmware that really is in Setup Mode, whose audit state is
-// affirmed, and whose platform key is verified absent. SecureBoot is
+// verified, and whose platform key is verified absent. SecureBoot is
 // deliberately not consulted: a lapsed machine can still report a stale 1, as
 // classify's "lapsed even if a stale value says on" case pins.
 //
-// The audit check is affirmative or verified: AuditMode=0 is a parsed reading
-// that the firmware is not auditing. Older firmware has no AuditMode variable
-// at all, and that is usable only when its read failed with FileNotFound
-// (efiState.auditMode "notfound") - a firmware that provably lacks audit
-// support. A missing, unreadable or invalid AuditMode is not "not auditing",
-// and an unreadable variable must never authorize key enrollment.
+// Audit Mode is repairable. Entering it clears the platform key and sets
+// SetupMode=1, exactly the state a firmware change leaves behind on some
+// machines (a Dell BIOS setting change, for one); refusing it left the owner
+// with no way to re-enroll. Enrolling a key from Audit Mode is a spec-defined
+// transition to Deployed Mode, so the card says so plainly rather than doing
+// it silently.
+//
+// The audit state check is affirmative or verified: AuditMode=0 is a parsed
+// reading that the firmware is not auditing, and AuditMode=1 is a parsed
+// reading that it is. Older firmware has no AuditMode variable at all, and that
+// is usable only when its read failed with FileNotFound (efiState.auditMode
+// "notfound") - a firmware that provably lacks audit support. A missing,
+// unreadable or invalid AuditMode is not "not auditing", and an unreadable
+// variable must never authorize key enrollment.
 //
 // The platform key check is verified absence: pkState "absent" means the PK
 // read failed with FileNotFound. A key that is present refuses, and so does one
@@ -164,9 +186,9 @@ function mayRepair(values, efiState, pkState, rebootPending, repairing) {
   if (repairing || rebootPending) return false
   if (!values || values.uefi !== true) return false
   if (values.setupMode !== 1) return false
-  var auditOff = values.auditMode === 0
+  var auditKnown = values.auditMode === 0 || values.auditMode === 1
   var noAuditSupport = values.auditMode === -1 && !!efiState && efiState.auditMode === "notfound"
-  if (!auditOff && !noAuditSupport) return false
+  if (!auditKnown && !noAuditSupport) return false
   return pkState === "absent"
 }
 
@@ -187,6 +209,7 @@ function isMarkerPending(bootId, pendingText) {
 if (typeof module !== "undefined") {
   module.exports = {
     GUID, LABEL_LIMIT, efivarPath, efiBool, classify, known, modeKey, cleanLabel, lastLine,
-    iconFor, previewValues, stateColorName, bodyKey, actionsFor, mayRepair, outcomeFor, isMarkerPending
+    iconFor, previewValues, stateColorName, bodyKey, actionsFor, repairKey, mayRepair, outcomeFor,
+    isMarkerPending
   }
 }

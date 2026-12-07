@@ -56,6 +56,15 @@ test("previewValues pins pending as the on-state preview", () => {
   assert.equal(Firmware.classify(Firmware.previewValues("pending")), "on")
 })
 
+test("previewValues pins audit as the spec's Setup Mode with no key", () => {
+  // Entering Audit Mode sets SetupMode=1, clears PK and leaves SecureBoot=0
+  // (UEFI spec 32.3.3), so the preview must match what a real audit firmware
+  // reports rather than showing an enrolled key and enforcing state.
+  assert.deepEqual(Firmware.previewValues("audit"), {
+    uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1, deployedMode: 0
+  })
+})
+
 test("previewValues reports unsupported and unknown as such", () => {
   assert.equal(Firmware.classify(Firmware.previewValues("unsupported")), "unsupported")
   assert.equal(Firmware.classify(Firmware.previewValues("unknown")), "unknown")
@@ -106,38 +115,61 @@ test("bodyKey splits the off body on whether a platform key exists", () => {
   assert.equal(Firmware.bodyKey(false, "off", "failed", false), "body.off.noKeys")
 })
 
+test("bodyKey splits the audit body on whether a platform key exists", () => {
+  assert.equal(Firmware.bodyKey(false, "audit", "", true), "body.audit")
+  assert.equal(Firmware.bodyKey(false, "audit", "", false), "body.audit.noKeys")
+  assert.equal(Firmware.bodyKey(false, "audit", "failed", false), "body.audit.noKeys")
+})
+
 test("bodyKey names the state for the remaining modes", () => {
-  for (const state of ["on", "audit", "lapsed", "unknown", "unsupported"])
+  for (const state of ["on", "lapsed", "unknown", "unsupported"])
     assert.equal(Firmware.bodyKey(false, state, "", false), "body." + state)
 })
 
 test("actionsFor offers repair while the keys are missing and unrepaired", () => {
   assert.deepEqual(Firmware.actionsFor("lapsed", false, ""), { repair: true, setup: false, reboot: false })
+  // Audit Mode clears the platform key too, so it offers the same repair.
+  assert.deepEqual(Firmware.actionsFor("audit", false, ""), { repair: true, setup: false, reboot: false })
   // Running and finished states offer no repair.
   assert.equal(Firmware.actionsFor("lapsed", true, "").repair, false)
   assert.equal(Firmware.actionsFor("lapsed", false, "done").repair, false)
+  assert.equal(Firmware.actionsFor("audit", true, "").repair, false)
+  assert.equal(Firmware.actionsFor("audit", false, "done").repair, false)
 })
 
 test("actionsFor offers repair and setup together after a failed repair", () => {
   // Pinned oddity: a failure still allows a retry, and setup is the fallback.
   assert.deepEqual(Firmware.actionsFor("lapsed", false, "failed"), { repair: true, setup: true, reboot: false })
+  assert.deepEqual(Firmware.actionsFor("audit", false, "failed"), { repair: true, setup: true, reboot: false })
 })
 
 test("actionsFor offers setup for the modes firmware will not repair", () => {
   assert.deepEqual(Firmware.actionsFor("off", false, ""), { repair: false, setup: true, reboot: false })
   assert.deepEqual(Firmware.actionsFor("unknown", false, ""), { repair: false, setup: true, reboot: false })
   assert.equal(Firmware.actionsFor("lapsed", false, "done").setup, false)
+  assert.equal(Firmware.actionsFor("audit", false, "done").setup, false)
 })
 
 test("actionsFor offers reboot only while one is pending", () => {
   assert.deepEqual(Firmware.actionsFor("pending", false, ""), { repair: false, setup: false, reboot: true })
-  for (const state of ["on", "off", "unknown", "unsupported"])
+  for (const state of ["on", "audit", "off", "unknown", "unsupported"])
     assert.equal(Firmware.actionsFor(state, false, "").reboot, false)
 })
 
 test("actionsFor offers nothing for a healthy or unsupported firmware", () => {
   assert.deepEqual(Firmware.actionsFor("on", false, ""), { repair: false, setup: false, reboot: false })
   assert.deepEqual(Firmware.actionsFor("unsupported", false, ""), { repair: false, setup: false, reboot: false })
+})
+
+test("repairKey gives Audit Mode its own action, hint and reason copy", () => {
+  assert.equal(Firmware.repairKey("lapsed", "action"), "repair.action")
+  assert.equal(Firmware.repairKey("lapsed", "hint"), "repair.hint")
+  assert.equal(Firmware.repairKey("lapsed", "reason"), "repair.reason")
+  // The Audit Mode enrollment leaves Audit Mode for Deployed Mode, so the
+  // card says that instead of reusing the plain Setup Mode copy.
+  assert.equal(Firmware.repairKey("audit", "action"), "repair.action.audit")
+  assert.equal(Firmware.repairKey("audit", "hint"), "repair.hint.audit")
+  assert.equal(Firmware.repairKey("audit", "reason"), "repair.reason.audit")
 })
 
 // The repair decision works from the raw firmware values and the read outcome
@@ -188,11 +220,17 @@ test("mayRepair refuses a missing AuditMode when there is no read state", () => 
   assert.equal(Firmware.mayRepair(values, {}, "absent", false, false), false)
 })
 
-test("mayRepair refuses an audited firmware even though it sits in Setup Mode", () => {
-  // Audit Mode sets SetupMode=1 and clears the platform key, so every other
-  // raw check says repairable. Enrolling keys would silently move an
-  // intentionally audited system to Deployed Mode, so audit must refuse.
-  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 1 }, okEfi, "absent", false, false), false)
+test("mayRepair allows an audited firmware with the key verified gone", () => {
+  // Audit Mode sets SetupMode=1 and clears the platform key, so it is the same
+  // missing-key state a firmware change can leave behind. Enrolling a key from
+  // Audit Mode transitions to Deployed Mode, which the card says plainly; the
+  // repair is still the only way to restore keys.
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 1 }, okEfi, "absent", false, false), true)
+})
+
+test("mayRepair refuses an AuditMode value that is neither 0 nor 1", () => {
+  // A reserved value is not a verified audit state, so it fails closed.
+  assert.equal(Firmware.mayRepair({ ...lapsedValues, auditMode: 2 }, okEfi, "absent", false, false), false)
 })
 
 test("mayRepair refuses a firmware that is not in Setup Mode", () => {
@@ -234,12 +272,13 @@ test("mayRepair ignores a stale SecureBoot value in Setup Mode", () => {
   assert.equal(Firmware.mayRepair({ ...lapsedValues, secureBoot: 1 }, okEfi, "absent", false, false), true)
 })
 
-test("the reported audit values are neither lapsed nor repairable", () => {
-  // The maintainer's regression values: AuditMode=1 also sets SetupMode=1, so
-  // classify must call it audit and the repair must refuse it at the raw layer.
+test("the reported audit values stay audit and are repairable", () => {
+  // The firmware state a Dell leaves after a BIOS setting change: AuditMode=1
+  // also sets SetupMode=1 and clears PK. classify must still call it audit, and
+  // the raw layer must let the owner re-enroll the key from there.
   const values = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1 }
   assert.equal(Firmware.classify(values), "audit")
-  assert.equal(Firmware.mayRepair(values, okEfi, "absent", false, false), false)
+  assert.equal(Firmware.mayRepair(values, okEfi, "absent", false, false), true)
 })
 
 test("an unreadable AuditMode shows lapsed but never offers the repair", () => {
@@ -275,6 +314,16 @@ test("the repair offer is gated on fresh eligibility, with preview as the only e
     /readonly property bool repairEligible: Firmware\.mayRepair\(firmware\.values, firmware\.efiState, firmware\.pkState, rebootPending, false\)/
   )
   assert.match(widgetSource, /readonly property bool showRepair: actionFlags\.repair && \(previewing \|\| repairEligible\)/)
+})
+
+test("the card uses the Audit Mode repair copy and previews its missing key", () => {
+  // The button, hint and polkit reason all come from repairKey, so Audit Mode
+  // gets copy that says the enrollment leaves Audit Mode.
+  assert.match(widgetSource, /Firmware\.repairKey\(root\.secureState, "action"\)/)
+  assert.match(widgetSource, /Firmware\.repairKey\(root\.secureState, "hint"\)/)
+  assert.match(widgetSource, /Firmware\.repairKey\(root\.secureState, "reason"\)/)
+  // Audit Mode clears the platform key, so its preview shows the key missing.
+  assert.match(widgetSource, /previewState !== "lapsed" && previewState !== "audit"/)
 })
 
 test("Status captures each efivar read failure instead of trusting empty text", () => {

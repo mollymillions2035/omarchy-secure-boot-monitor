@@ -139,6 +139,7 @@ test("module exports the whole Firmware surface and nothing else", () => {
     stateColorName: "function",
     bodyKey: "function",
     actionsFor: "function",
+    repairKey: "function",
     mayRepair: "function",
     outcomeFor: "function",
     isMarkerPending: "function"

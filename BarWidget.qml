@@ -6,8 +6,9 @@ import qs.Ui
 import "Firmware.js" as Firmware
 
 // Secure Boot, live in the bar. When the platform key is gone, the firmware
-// sits in Setup Mode and verifies nothing; the card offers the
-// same re-enrollment Omarchy's own tooling performs, then says to reboot.
+// sits in Setup Mode (or Audit Mode, which also clears the key) and verifies
+// nothing; the card offers the same re-enrollment Omarchy's own tooling
+// performs, then says to reboot.
 BarWidget {
   id: root
   moduleName: "io.github.mollymillions2035.secure-boot-monitor"
@@ -58,7 +59,11 @@ BarWidget {
 
   readonly property var shownValues: previewing ? previewValues(previewState) : firmware.values
   readonly property string shownModeKey: Firmware.modeKey(shownValues)
-  readonly property bool shownHasPlatformKey: previewing ? previewState !== "lapsed" : firmware.hasPlatformKey
+  // Audit Mode clears the platform key by definition, so its preview shows it
+  // missing too, the same as the live state.
+  readonly property bool shownHasPlatformKey: previewing
+    ? (previewState !== "lapsed" && previewState !== "audit")
+    : firmware.hasPlatformKey
 
   readonly property color stateColor: {
     switch (Firmware.stateColorName(secureState)) {
@@ -110,7 +115,6 @@ BarWidget {
   // The keys were dropped and the firmware is waiting for new ones. Only then
   // does the card offer to write them; in every other mode the firmware
   // refuses, so pointing at its settings is the honest action.
-  readonly property bool canRepair: secureState === "lapsed"
   readonly property var actionFlags: Firmware.actionsFor(secureState, repairing, outcome)
   // Whether the real firmware may start a repair right now. The offer also
   // shows under a preview, which is for looking only: there the click is a
@@ -140,7 +144,7 @@ BarWidget {
       "bash", "-c",
       'omarchy-shell -q omarchy.polkit expect "omarchy-boot-secure enable --yes" "$1"\n' +
       'exec pkexec omarchy-boot-secure enable --yes',
-      "secure-boot-repair", strings.t("repair.reason")
+      "secure-boot-repair", strings.t(Firmware.repairKey(root.secureState, "reason"))
     ]
     repair.running = true
   }
@@ -403,7 +407,7 @@ BarWidget {
         width: parent.width
         visible: root.showRepair
         textFormat: Text.PlainText
-        text: strings.t("repair.hint")
+        text: strings.t(Firmware.repairKey(root.secureState, "hint"))
         color: Commons.Color.muted
         font.family: Commons.Style.font.family
         font.pixelSize: Commons.Style.font.caption
@@ -414,7 +418,7 @@ BarWidget {
       Button {
         width: parent.width
         visible: root.showRepair
-        text: strings.t("repair.action")
+        text: strings.t(Firmware.repairKey(root.secureState, "action"))
         bordered: true
         onClicked: root.repairKeys()
       }
