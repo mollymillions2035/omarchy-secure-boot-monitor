@@ -51,9 +51,10 @@ Some vendor firmware (Dell after a BIOS settings change, for one) lands in
 Audit Mode rather than plain Setup Mode: `SecureBoot=0 SetupMode=1
 AuditMode=1`, platform key absent. The card then says **Secure Boot is in audit
 mode** and the button reads **Leave Audit Mode and re-enroll keys**; the polkit
-and reboot flow is identical. This is the state the real-machine bug report
-came from, so it is worth exercising whenever a Dell-class firmware is
-available.
+and reboot flow is identical. `firmware-states.sh` produces this state
+synthetically — OVMF ignores `AuditMode`, so it bind-mounts a fake efivarfs for
+one render and checks the audit icon. The card itself still needs the manual
+pass below, and a real Dell-class firmware is worth exercising when available.
 
 ## 2. LAPSED / OFF when the host editor is unavailable
 
