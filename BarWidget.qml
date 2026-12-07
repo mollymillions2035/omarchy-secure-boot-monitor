@@ -36,8 +36,20 @@ BarWidget {
     return (xdg !== "" ? xdg : home + "/.local/state") + "/omarchy"
   }
 
-  Status { id: firmware }
   readonly property bool previewing: previewState !== ""
+  // Whether the firmware variables are worth reading at all. Omarchy's boot
+  // store is the opt-in: until it records secure_boot=enabled or off, the
+  // widget is a muted "not set up" state and never looks at the platform key,
+  // SetupMode, AuditMode or DeployedMode. A preview always reads, so every
+  // state can be rendered on one machine.
+  readonly property bool monitored: previewing || (firmware.optedIn && firmware.uefi)
+  // The opt-in value itself, so a change from secure_boot=off to enabled
+  // re-arms the alert even when the firmware state (and monitoring) did not
+  // otherwise change.
+  readonly property string bootStoreSecureBoot: firmware.omarchySecureBoot
+  onBootStoreSecureBootChanged: armNotification()
+
+  Status { id: firmware; monitoring: root.monitored }
 
   // The repair leaves a marker for this boot, so a shell restart before the
   // reboot still shows that Secure Boot is waiting for one.
@@ -51,19 +63,27 @@ BarWidget {
   readonly property bool markerPending: Firmware.isMarkerPending(root.bootId, pendingFile.text)
   readonly property bool rebootPending: repairPending || markerPending
 
-  readonly property string secureState: previewing ? previewState : (rebootPending ? "pending" : firmware.state)
+  readonly property string secureState: {
+    if (previewing) return previewState
+    // A BIOS boot has no Secure Boot to configure, so keep the existing
+    // unsupported state rather than calling it "not set up".
+    if (!firmware.uefi) return "unsupported"
+    if (!firmware.optedIn) return "unconfigured"
+    return rebootPending ? "pending" : firmware.state
+  }
   // The firmware state under a pending reboot, for the details the card shows.
+  // Nothing is read while unconfigured, so detailState stays empty there.
   readonly property string detailState: previewing
     ? (previewState === "pending" ? "on" : previewState)
-    : firmware.state
+    : (monitored ? firmware.state : "")
 
-  readonly property var shownValues: previewing ? previewValues(previewState) : firmware.values
+  readonly property var shownValues: previewing ? previewValues(previewState) : (monitored ? firmware.values : null)
   readonly property string shownModeKey: Firmware.modeKey(shownValues)
   // Audit Mode clears the platform key by definition, so its preview shows it
   // missing too, the same as the live state.
   readonly property bool shownHasPlatformKey: previewing
     ? (previewState !== "lapsed" && previewState !== "audit")
-    : firmware.hasPlatformKey
+    : (monitored ? firmware.hasPlatformKey : false)
 
   readonly property color stateColor: {
     switch (Firmware.stateColorName(secureState)) {
@@ -96,11 +116,15 @@ BarWidget {
   }
 
   function bodyText() {
+    // Do not evaluate shownHasPlatformKey for a state that has no key
+    // question: unconfigured means the firmware was never read.
+    if (secureState === "unconfigured") return strings.t("body.unconfigured")
     return strings.t(Firmware.bodyKey(repairing, secureState, outcome, shownHasPlatformKey))
   }
 
   readonly property var detailRows: {
     var rows = []
+    if (!monitored) return rows
     if (!Firmware.known(detailState)) return rows
     rows.push({ label: strings.t("detail.mode"), value: strings.t("mode." + shownModeKey) })
     rows.push({
@@ -121,12 +145,15 @@ BarWidget {
   // no-op. On a real machine the button is hidden unless eligibility is
   // established, so an unreadable AuditMode or platform key cannot offer a
   // privileged write.
-  readonly property bool repairEligible: Firmware.mayRepair(firmware.values, firmware.efiState, firmware.pkState, rebootPending, false)
+  readonly property bool repairEligible: monitored && Firmware.mayRepair(firmware.values, firmware.efiState, firmware.pkState, rebootPending, false)
   readonly property bool showRepair: actionFlags.repair && (previewing || repairEligible)
   readonly property bool showSetup: actionFlags.setup
   readonly property bool showReboot: actionFlags.reboot
 
   function repairKeys() {
+    // Nothing may write firmware keys on a machine Omarchy has not opted in
+    // to, or from a preview's display-level offer.
+    if (!monitored) return
     // The card's offer is display-level (a preview or an out-of-date read can
     // show it), so the click re-reads every variable and re-verifies the raw
     // firmware before anything runs: a parsed Setup Mode, an audit reading that
@@ -174,15 +201,30 @@ BarWidget {
   }
 
   function checkAgain() {
+    // Opening the card or right-clicking is the manual way to notice an
+    // enable that landed while the shell was running. The boot store is read
+    // every time; the firmware only when monitoring is already on.
+    firmware.rereadBootState()
     firmware.refresh()
   }
 
-  onPopupOpenChanged: if (popupOpen) firmware.refresh()
+  onPopupOpenChanged: if (popupOpen) checkAgain()
 
-  Component.onCompleted: {
-    if (!previewing && !rebootPending && (firmware.state === "lapsed" || firmware.state === "off"))
-      notifyArmed = true
+  // Arm the one-alert-per-boot notification only for a real, unexpected
+  // lapse. A deliberate disable (secure_boot=off) is shown in the bar and
+  // card but not announced, and an unconfigured machine sends nothing.
+  function armNotification() {
+    if (notifyArmed || previewing || rebootPending || !monitored) return
+    if (!Firmware.shouldNotify(firmware.omarchySecureBoot, firmware.state)) return
+    notifyArmed = true
   }
+
+  onMonitoredChanged: {
+    if (monitored) armNotification()
+    else notifyArmed = false
+  }
+  onSecureStateChanged: armNotification()
+  Component.onCompleted: armNotification()
 
   Process {
     id: markPending
@@ -205,8 +247,10 @@ BarWidget {
   // off until reboot cannot turn into a second, contradictory alert. flock
   // keeps two instances from both sending.
   function notifyState() {
-    // The preview state exists to look at, never to alert from.
-    if (previewing) return
+    // The preview state exists to look at, never to alert from, and a machine
+    // Omarchy has not opted in to has nothing to announce.
+    if (previewing || !monitored) return
+    if (!Firmware.shouldNotify(firmware.omarchySecureBoot, firmware.state)) return
     notify.command = [
       "bash", "-c",
       'd="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy"\n' +
@@ -232,7 +276,8 @@ BarWidget {
   Timer {
     interval: 4000
     // Clear old alerts from the real firmware state even while previewing.
-    running: firmware.state === "on" || firmware.state === "audit"
+    // Nothing is read before Omarchy's opt-in, so the gate comes first.
+    running: root.monitored && (firmware.state === "on" || firmware.state === "audit")
     repeat: false
     onTriggered: root.dismissStaleAlerts()
   }
@@ -311,8 +356,8 @@ BarWidget {
     // caution, not the urgent red.
     activeColor: (root.secureState === "audit" || root.secureState === "pending")
       ? Commons.Color.warning : (root.bar ? root.bar.urgent : Commons.Color.urgent)
-    // Nothing was read, so draw the unknown state faint rather than alarming.
-    dimmed: root.secureState === "unknown" || root.secureState === "unsupported"
+    // Nothing was read, so draw the unknown states faint rather than alarming.
+    dimmed: root.secureState === "unknown" || root.secureState === "unsupported" || root.secureState === "unconfigured"
     tooltipText: strings.t("tooltip." + root.secureState)
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.checkAgain()

@@ -24,6 +24,8 @@ test("iconFor gives each known state its own glyph", () => {
   assert.equal(Firmware.iconFor("pending"), glyph(0xf097f))
   assert.equal(Firmware.iconFor("lapsed"), glyph(0xf033f))
   assert.equal(Firmware.iconFor("off"), glyph(0xf1671))
+  // A lock with a plus: Secure Boot is not set up through Omarchy yet.
+  assert.equal(Firmware.iconFor("unconfigured"), glyph(0xf16b2))
 })
 
 test("iconFor falls back to the question mark for anything else", () => {
@@ -34,7 +36,7 @@ test("iconFor falls back to the question mark for anything else", () => {
 })
 
 test("iconFor never repeats a glyph and always returns one code point", () => {
-  const states = ["on", "audit", "pending", "lapsed", "off"]
+  const states = ["on", "audit", "pending", "lapsed", "off", "unconfigured"]
   const glyphs = states.map((state) => Firmware.iconFor(state))
   assert.equal(new Set(glyphs).size, states.length)
   for (const value of [...glyphs, Firmware.iconFor("unknown")]) {
@@ -68,10 +70,13 @@ test("previewValues pins audit as the spec's Setup Mode with no key", () => {
 test("previewValues reports unsupported and unknown as such", () => {
   assert.equal(Firmware.classify(Firmware.previewValues("unsupported")), "unsupported")
   assert.equal(Firmware.classify(Firmware.previewValues("unknown")), "unknown")
+  // Unconfigured has no firmware values of its own; the state string is what
+  // the card shows, so the neutral unknown values only keep the preview safe.
+  assert.equal(Firmware.classify(Firmware.previewValues("unconfigured")), "unknown")
 })
 
 test("previewValues sets every variable classify reads", () => {
-  for (const state of ["on", "audit", "lapsed", "off", "pending", "unsupported", "unknown"]) {
+  for (const state of ["on", "audit", "lapsed", "off", "pending", "unsupported", "unknown", "unconfigured"]) {
     const values = Firmware.previewValues(state)
     for (const key of ["uefi", "secureBoot", "setupMode", "auditMode", "deployedMode"])
       assert.ok(Object.prototype.hasOwnProperty.call(values, key), "missing " + key + " for " + state)
@@ -86,6 +91,7 @@ test("stateColorName maps states to the theme's color roles", () => {
   assert.equal(Firmware.stateColorName("off"), "urgent")
   assert.equal(Firmware.stateColorName("unknown"), "muted")
   assert.equal(Firmware.stateColorName("unsupported"), "muted")
+  assert.equal(Firmware.stateColorName("unconfigured"), "muted")
   assert.equal(Firmware.stateColorName(""), "muted")
 })
 
@@ -122,7 +128,7 @@ test("bodyKey splits the audit body on whether a platform key exists", () => {
 })
 
 test("bodyKey names the state for the remaining modes", () => {
-  for (const state of ["on", "lapsed", "unknown", "unsupported"])
+  for (const state of ["on", "lapsed", "unknown", "unsupported", "unconfigured"])
     assert.equal(Firmware.bodyKey(false, state, "", false), "body." + state)
 })
 
@@ -146,6 +152,8 @@ test("actionsFor offers repair and setup together after a failed repair", () => 
 test("actionsFor offers setup for the modes firmware will not repair", () => {
   assert.deepEqual(Firmware.actionsFor("off", false, ""), { repair: false, setup: true, reboot: false })
   assert.deepEqual(Firmware.actionsFor("unknown", false, ""), { repair: false, setup: true, reboot: false })
+  // Not set up through Omarchy: the card points at Omarchy's own setup.
+  assert.deepEqual(Firmware.actionsFor("unconfigured", false, ""), { repair: false, setup: true, reboot: false })
   assert.equal(Firmware.actionsFor("lapsed", false, "done").setup, false)
   assert.equal(Firmware.actionsFor("audit", false, "done").setup, false)
 })
@@ -311,7 +319,7 @@ test("repairKeys refreshes the firmware before it re-verifies the guard", () => 
 test("the repair offer is gated on fresh eligibility, with preview as the only exception", () => {
   assert.match(
     widgetSource,
-    /readonly property bool repairEligible: Firmware\.mayRepair\(firmware\.values, firmware\.efiState, firmware\.pkState, rebootPending, false\)/
+    /readonly property bool repairEligible: monitored && Firmware\.mayRepair\(firmware\.values, firmware\.efiState, firmware\.pkState, rebootPending, false\)/
   )
   assert.match(widgetSource, /readonly property bool showRepair: actionFlags\.repair && \(previewing \|\| repairEligible\)/)
 })
@@ -332,6 +340,46 @@ test("Status captures each efivar read failure instead of trusting empty text", 
     assert.match(statusSource, new RegExp("target: root\\." + name + "\\.reader"), "no read-failure listener for " + name)
   // Only FileNotFound is a verified absence; every other error is unreadable.
   assert.match(statusSource, /error === FileViewError\.Enum\.FileNotFound \? "notfound" : "unreadable"/)
+})
+
+test("the widget reads Omarchy's boot store to decide whether to monitor", () => {
+  assert.match(widgetSource, /readonly property bool monitored: previewing \|\| \(firmware\.optedIn && firmware\.uefi\)/)
+  assert.match(widgetSource, /Status \{ id: firmware; monitoring: root\.monitored \}/)
+  const statusSource = fs.readFileSync(path.join(__dirname, "..", "Status.qml"), "utf8")
+  assert.match(statusSource, /path: Firmware\.BOOT_STATE_PATH/)
+  assert.match(statusSource, /Firmware\.bootStateValue\(omarchyBootState\.text, "secure_boot"\)/)
+  assert.match(statusSource, /readonly property bool optedIn: Firmware\.optedIn\(omarchySecureBoot\)/)
+})
+
+test("Status does not read the platform key before Omarchy opts in", () => {
+  const statusSource = fs.readFileSync(path.join(__dirname, "..", "Status.qml"), "utf8")
+  for (const name of ["setupModeVar", "auditModeVar", "deployedModeVar", "platformKeyVar"])
+    assert.match(
+      statusSource,
+      new RegExp(name + ": Commons\\.WatchedFile \\{\\n\\s+path: root\\.monitoring \\?"),
+      name + " is read before monitoring starts"
+    )
+  assert.match(statusSource, /biosVendorFile: Commons\.WatchedFile \{\n\s+path: root\.monitoring \?/)
+  assert.match(statusSource, /biosVersionFile: Commons\.WatchedFile \{\n\s+path: root\.monitoring \?/)
+  assert.match(statusSource, /function refresh\(\) \{\n\s+if \(!root\.monitoring\) return/)
+  assert.match(statusSource, /Component\.onCompleted: if \(root\.monitoring\) root\.refresh\(\)/)
+})
+
+test("an unconfigured machine is muted and offers only Omarchy's setup", () => {
+  assert.match(widgetSource, /if \(secureState === "unconfigured"\) return strings\.t\("body\.unconfigured"\)/)
+  assert.match(widgetSource, /if \(!monitored\) return rows/)
+  assert.match(widgetSource, /readonly property bool repairEligible: monitored && Firmware\.mayRepair/)
+  assert.match(widgetSource, /function repairKeys\(\) \{\n\s+\/\/ Nothing may write firmware keys[\s\S]*?if \(!monitored\) return/)
+  assert.match(widgetSource, /dimmed: root\.secureState === "unknown" \|\| root\.secureState === "unsupported" \|\| root\.secureState === "unconfigured"/)
+})
+
+test("notifications are gated on Omarchy's opt-in and a real lapse", () => {
+  assert.match(widgetSource, /if \(previewing \|\| !monitored\) return/)
+  assert.match(widgetSource, /Firmware\.shouldNotify\(firmware\.omarchySecureBoot, firmware\.state\)/)
+  assert.match(widgetSource, /onMonitoredChanged: \{/)
+  assert.match(widgetSource, /onSecureStateChanged: armNotification\(\)/)
+  // off -> enabled with the same firmware state must still re-arm.
+  assert.match(widgetSource, /onBootStoreSecureBootChanged: armNotification\(\)/)
 })
 
 test("outcomeFor names the polkit exits and calls the rest a failure", () => {

@@ -32,6 +32,50 @@ test("efiBool rejects files that are missing, short or not boolean", () => {
   assert.equal(Firmware.efiBool("\u0006\u0000\u0000\u0000\u0002"), -1)
 })
 
+test("BOOT_STATE_PATH names Omarchy's boot-store state file", () => {
+  // The shell reads this as the normal user; Omarchy owns and writes it.
+  assert.equal(Firmware.BOOT_STATE_PATH, "/var/lib/omarchy/boot/state")
+})
+
+test("bootStateValue reads the last KEY=value line", () => {
+  const text = "backend=systemd-boot\nsecure_boot=enabled\nlast_signed_linux-omarchy=x\n"
+  assert.equal(Firmware.bootStateValue(text, "secure_boot"), "enabled")
+  assert.equal(Firmware.bootStateValue("secure_boot=enabled\nsecure_boot=off\n", "secure_boot"), "off")
+  assert.equal(Firmware.bootStateValue("secure_boot=off\r\n", "secure_boot"), "off")
+  assert.equal(Firmware.bootStateValue("secure_boot=\n", "secure_boot"), "")
+  assert.equal(Firmware.bootStateValue("", "secure_boot"), "")
+  assert.equal(Firmware.bootStateValue(null, "secure_boot"), "")
+  assert.equal(Firmware.bootStateValue(undefined, "secure_boot"), "")
+})
+
+test("bootStateValue matches whole keys only", () => {
+  assert.equal(Firmware.bootStateValue("xsecure_boot=enabled\n", "secure_boot"), "")
+  assert.equal(Firmware.bootStateValue("secure_boot = enabled\n", "secure_boot"), "")
+  assert.equal(Firmware.bootStateValue("secure_boot=enabled extra\n", "secure_boot"), "enabled extra")
+  assert.equal(Firmware.bootStateValue("secure_boot=enabled", ""), "")
+  // The value is only compared, never displayed, but keep it bounded anyway.
+  assert.equal(Firmware.bootStateValue("secure_boot=" + "x".repeat(100), "secure_boot").length, 32)
+})
+
+test("optedIn accepts only Omarchy's two recorded opt-ins", () => {
+  assert.equal(Firmware.optedIn("enabled"), true)
+  assert.equal(Firmware.optedIn("off"), true)
+  for (const value of ["", "ENABLED", "Off", "disabled", "1", null, undefined])
+    assert.equal(Firmware.optedIn(value), false, String(value))
+})
+
+test("shouldNotify announces an unexpected lapse, never a deliberate disable", () => {
+  assert.equal(Firmware.shouldNotify("enabled", "lapsed"), true)
+  assert.equal(Firmware.shouldNotify("enabled", "off"), true)
+  // `off` is only written by Omarchy's own disable, so the user chose it.
+  assert.equal(Firmware.shouldNotify("off", "off"), false)
+  assert.equal(Firmware.shouldNotify("off", "lapsed"), false)
+  // A fresh install is not monitoring, and healthy states never alert.
+  assert.equal(Firmware.shouldNotify("", "lapsed"), false)
+  for (const state of ["on", "audit", "pending", "unknown", "unsupported", ""])
+    assert.equal(Firmware.shouldNotify("enabled", state), false, state)
+})
+
 test("classify names the state the firmware is in", () => {
   const base = { uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0, deployedMode: 1 }
   assert.equal(Firmware.classify(base), "on")
@@ -72,9 +116,35 @@ test("classify still reads a plain Setup Mode firmware as lapsed", () => {
   assert.equal(Firmware.classify({ uefi: true, secureBoot: 1, setupMode: 1, auditMode: 0 }), "lapsed")
 })
 
+test("stateFor calls Setup Mode with a key a pending reboot, not a lapse", () => {
+  const lapsed = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 0 }
+  // Some firmware keeps reporting Setup Mode until the boot after enrollment
+  // but already has the platform key. That is the HP/ASUS enrollment case,
+  // not a dropped key, so the card waits for a reboot instead of alerting.
+  assert.equal(Firmware.stateFor(lapsed, true), "pending")
+  assert.equal(Firmware.stateFor(lapsed, false), "lapsed")
+  assert.equal(Firmware.stateFor(lapsed, undefined), "lapsed")
+  assert.equal(Firmware.stateFor({ ...lapsed, secureBoot: 1 }, true), "pending")
+})
+
+test("stateFor leaves Audit Mode and the other states alone", () => {
+  const audit = { uefi: true, secureBoot: 0, setupMode: 1, auditMode: 1 }
+  assert.equal(Firmware.stateFor(audit, true), "audit")
+  for (const [values, expected] of [
+    [{ uefi: true, secureBoot: 1, setupMode: 0, auditMode: 0 }, "on"],
+    [{ uefi: true, secureBoot: 0, setupMode: 0, auditMode: 0 }, "off"],
+    [{ uefi: true, secureBoot: -1, setupMode: 0, auditMode: 0 }, "unknown"],
+    [{ uefi: false, secureBoot: -1, setupMode: -1, auditMode: -1 }, "unsupported"],
+    [{}, "unsupported"],
+    [null, "unsupported"]
+  ])
+    assert.equal(Firmware.stateFor(values, true), expected)
+})
+
 test("known accepts only the states that describe firmware", () => {
   for (const state of ["on", "audit", "lapsed", "off"]) assert.equal(Firmware.known(state), true)
-  for (const state of ["unsupported", "unknown", "", "lapsed "]) assert.equal(Firmware.known(state), false)
+  for (const state of ["unsupported", "unknown", "unconfigured", "", "lapsed "])
+    assert.equal(Firmware.known(state), false, state)
 })
 
 test("cleanLabel flattens control characters and whitespace", () => {
@@ -126,10 +196,15 @@ test("efivarPath builds the efivarfs path from the global GUID", () => {
 test("module exports the whole Firmware surface and nothing else", () => {
   const expected = {
     GUID: "string",
+    BOOT_STATE_PATH: "string",
     LABEL_LIMIT: "number",
     efivarPath: "function",
     efiBool: "function",
+    bootStateValue: "function",
+    optedIn: "function",
+    shouldNotify: "function",
     classify: "function",
+    stateFor: "function",
     known: "function",
     modeKey: "function",
     cleanLabel: "function",

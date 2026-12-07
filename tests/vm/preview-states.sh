@@ -25,7 +25,7 @@
 #   6. Prints PASS/FAIL per state; exits 0 only if all states pass.
 #
 #   --update-goldens rewrites tests/golden/ from the fresh renders, but only
-#   after all seven have rendered cleanly (so a broken render cannot poison
+#   after all eight have rendered cleanly (so a broken render cannot poison
 #   the goldens).
 #
 # Prerequisites
@@ -54,7 +54,7 @@ set -euo pipefail
 
 VM_DIR=${VM_DIR:-/home/user/Virtual Machines/omarchy_testing}
 PLUGIN_ID=io.github.mollymillions2035.secure-boot-monitor
-STATES=(on audit lapsed off pending unknown unsupported)
+STATES=(on audit lapsed off pending unknown unsupported unconfigured)
 BENIGN_STDERR='jq: parse error: Invalid numeric literal'
 REGEN_HINT='tests/vm/preview-states.sh --update-goldens'
 
@@ -277,5 +277,5 @@ if [[ $MODE == update ]]; then
   say "ok — ${#STATES[@]}/${#STATES[@]} states rendered cleanly and the goldens were regenerated"
   say "now verify them: tests/vm/preview-states.sh"
 else
-  say "ok — 7/7 states match their goldens"
+  say "ok — 8/8 states match their goldens"
 fi

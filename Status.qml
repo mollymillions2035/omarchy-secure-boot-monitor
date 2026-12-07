@@ -10,9 +10,29 @@ import "Firmware.js" as Firmware
 QtObject {
   id: root
 
+  // Omarchy's own record of whether Secure Boot was enabled through its
+  // tooling. It is world-readable (root:root 0644), so the shell can read it
+  // without privilege. The line is absent on a fresh install; enable writes
+  // "enabled", and a deliberate disable writes "off".
+  property Commons.WatchedFile omarchyBootState: Commons.WatchedFile {
+    path: Firmware.BOOT_STATE_PATH
+  }
+
+  readonly property string omarchySecureBoot: Firmware.bootStateValue(omarchyBootState.text, "secure_boot")
+  readonly property bool optedIn: Firmware.optedIn(omarchySecureBoot)
+
+  // Whether the firmware variables should be read at all. Until Omarchy has
+  // opted in, the widget only needs to know whether this is UEFI; it must not
+  // read the platform key, SetupMode, AuditMode or DeployedMode, or a fresh
+  // install's empty key store would look like a lapse. Default false so a
+  // Status built without a parent decision reads nothing it should not.
+  property bool monitoring: false
+
   // On a BIOS boot there is no efivarfs at all. This file is the cheapest
   // sign that this boot came through UEFI, even when the variables themselves
-  // are restricted to root.
+  // are restricted to root. SecureBoot is kept as a fallback for firmware
+  // that does not expose fw_platform_size; neither variable is the platform
+  // key, so both stay safe to read before Omarchy is configured.
   property Commons.WatchedFile platformSize: Commons.WatchedFile {
     path: "/sys/firmware/efi/fw_platform_size"
   }
@@ -22,20 +42,20 @@ QtObject {
   }
 
   property Commons.WatchedFile setupModeVar: Commons.WatchedFile {
-    path: Firmware.efivarPath("SetupMode")
+    path: root.monitoring ? Firmware.efivarPath("SetupMode") : ""
   }
 
   property Commons.WatchedFile auditModeVar: Commons.WatchedFile {
-    path: Firmware.efivarPath("AuditMode")
+    path: root.monitoring ? Firmware.efivarPath("AuditMode") : ""
   }
 
   property Commons.WatchedFile deployedModeVar: Commons.WatchedFile {
-    path: Firmware.efivarPath("DeployedMode")
+    path: root.monitoring ? Firmware.efivarPath("DeployedMode") : ""
   }
 
   // In Setup Mode the platform key has been deleted, so this file is absent.
   property Commons.WatchedFile platformKeyVar: Commons.WatchedFile {
-    path: Firmware.efivarPath("PK")
+    path: root.monitoring ? Firmware.efivarPath("PK") : ""
   }
 
   // How the last read of each variable ended, as "notfound", "unreadable" or
@@ -101,11 +121,11 @@ QtObject {
   // Shown in the card only, so a short vendor and BIOS version identify whose
   // firmware this is when keys need re-enrolling.
   property Commons.WatchedFile biosVendorFile: Commons.WatchedFile {
-    path: "/sys/class/dmi/id/bios_vendor"
+    path: root.monitoring ? "/sys/class/dmi/id/bios_vendor" : ""
   }
 
   property Commons.WatchedFile biosVersionFile: Commons.WatchedFile {
-    path: "/sys/class/dmi/id/bios_version"
+    path: root.monitoring ? "/sys/class/dmi/id/bios_version" : ""
   }
 
   readonly property bool uefi: platformSize.text.length > 0 || secureBootVar.text.length > 0
@@ -146,7 +166,11 @@ QtObject {
     deployedMode: root.deployedMode
   })
 
-  readonly property string state: Firmware.classify(root.values)
+  // A Setup Mode reading with a key still present is the firmware's
+  // "keys were enrolled this boot, reboot to leave Setup Mode" case, not a
+  // dropped key. stateFor turns that into pending so activation after an
+  // external `omarchy-boot-secure enable` does not alert.
+  readonly property string state: Firmware.stateFor(root.values, root.hasPlatformKey)
   readonly property string modeKey: Firmware.modeKey(root.values)
 
   readonly property string firmwareLabel: {
@@ -158,7 +182,10 @@ QtObject {
 
   // Re-read every source after a repair, or when the card is opened. The reads
   // are synchronous, so what the card shows next is the current firmware.
+  // Until Omarchy has opted in, only the activation sources are read: the
+  // platform key and the other firmware modes stay untouched.
   function refresh() {
+    if (!root.monitoring) return
     platformSize.reread()
     secureBootVar.reread()
     setupModeVar.reread()
@@ -169,9 +196,17 @@ QtObject {
     biosVersionFile.reread()
   }
 
+  // Re-read only the boot store, so the card's "Check again" can discover an
+  // enable without touching firmware the widget is not yet watching.
+  function rereadBootState() {
+    omarchyBootState.reread()
+  }
+
   // A file's first read can run while this object is still being built, before
   // the Connections above are there to hear a failure. Read once more now that
   // they are, so every variable's read outcome is captured, not just guessed
-  // from an empty text.
-  Component.onCompleted: root.refresh()
+  // from an empty text. Monitoring may turn on later when Omarchy records its
+  // opt-in, so run the same read then.
+  onMonitoringChanged: if (root.monitoring) root.refresh()
+  Component.onCompleted: if (root.monitoring) root.refresh()
 }
