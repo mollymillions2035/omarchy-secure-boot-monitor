@@ -4,10 +4,11 @@
 #
 # Purpose
 #   Drive the Omarchy test VM through the Secure Boot states a firmware visit
-#   can leave behind (enforcing, Setup Mode / lapsed, Secure Boot disabled, and
-#   a repair waiting for reboot) and compare the widget's live render with the
-#   goldens in tests/golden/. Nothing here uses --set previewState=<state>: the
-#   widget classifies what efivarfs actually says.
+#   can leave behind (enforcing, Setup Mode / lapsed, Audit Mode, Secure Boot
+#   disabled, and a repair waiting for reboot) and compare the widget's live
+#   render with the goldens in tests/golden/. Nothing here uses
+#   --set previewState=<state>: the widget classifies what efivarfs actually
+#   says.
 #
 #   lapsed and off are produced from the host, offline: the VM is stopped and
 #   its UEFI variable store (nvram/OVMF_VARS.4m.fd) is edited with
@@ -18,6 +19,9 @@
 #     on       the `secureboot-on` snapshot (PK + KEK + db, SB enforced)
 #     lapsed   `virt-fw-vars -d PK`: the firmware derives SetupMode=1 and
 #              SecureBoot=0 while the boot entries and KEK/db stay intact
+#     audit    synthetic: OVMF does not expose AuditMode, so the guest's
+#              efivarfs is bind-mounted over with SecureBoot=0, SetupMode=1,
+#              AuditMode=1 and no PK; the live widget must classify it as audit
 #     off      `virt-fw-vars --set-false SecureBootEnable`: SecureBoot=0,
 #              SetupMode=0, PK present
 #     pending  the repair marker is written by hand with the current boot id,
@@ -28,7 +32,8 @@
 #   If the host tool cannot be installed or the edited store does not take
 #   effect, lapsed/off are SKIPPED as manual items (see
 #   tests/vm/firmware-states-manual.md) rather than failed: the varstore is
-#   the only scripted route for them.
+#   the only scripted route for them. Audit Mode does not need the host tool,
+#   so it runs even then.
 #
 # Usage
 #   tests/vm/firmware-states.sh
@@ -53,11 +58,13 @@
 #
 # Safety
 #   Only the disposable test VM is touched: deleting the platform key and
-#   clearing SecureBootEnable are ordinary firmware-variable changes. Every
-#   destructive step starts from a cold snapshot, the edit is made while the
-#   VM is stopped, and the script finishes by restoring `secureboot-on`,
-#   reinstalling the plugin and leaving the VM running. The host is never
-#   changed (the pip install is a user-owned venv under /tmp).
+#   clearing SecureBootEnable are ordinary firmware-variable changes, and the
+#   Audit Mode check bind-mounts a temporary efivarfs over the guest's own for
+#   the length of one render (the EXIT trap unmounts it). Every destructive
+#   step starts from a cold snapshot, the edit is made while the VM is stopped,
+#   and the script finishes by restoring `secureboot-on`, reinstalling the
+#   plugin and leaving the VM running. The host is never changed (the pip
+#   install is a user-owned venv under /tmp).
 #
 # Harness behaviour this relies on (measured 2026-12-05, Omarchy 4.6 guest)
 #   1. Argument quoting: `./vm.sh ssh -- bash -lc 'a; b'` arrives as
@@ -70,9 +77,11 @@
 #      stores boot normally).
 #   3. OVMF derives the reportable variables from that store: no PK means
 #      SetupMode=1, and SecureBoot=0 regardless of SecureBootEnable. With a PK
-#      and SecureBootEnable=false it is SecureBoot=0, SetupMode=0. The guest's
-#      bootctl agrees ("Secure Boot: disabled (setup)" vs "disabled"), which
-#      is checked so an ignored store would be visible.
+#      and SecureBootEnable=false it is SecureBoot=0, SetupMode=0. It ignores
+#      AuditMode (the variable is not exposed in efivarfs), which is why the
+#      Audit Mode state below is synthetic. The guest's bootctl agrees
+#      ("Secure Boot: disabled (setup)" vs "disabled"), which is checked so an
+#      ignored store would be visible.
 #   4. The session sets XDG_STATE_HOME=/home/omarchy/.local/state. An SSH login
 #      shell does not, and `omarchy agent look plugin` runs offscreen with the
 #      caller's environment; without it the widget resolves its marker path to
@@ -89,6 +98,11 @@
 #      screens.
 #   7. stdin over vsock is unreliable; files are fetched over `--tcp`, with a
 #      base64 fallback, and checked for the PNG magic bytes.
+#   8. Audit Mode cannot come from OVMF: it ignores the AuditMode variable.
+#      The audit check writes a five-byte SecureBoot/SetupMode/AuditMode/
+#      DeployedMode set into a temp dir, bind-mounts it over
+#      /sys/firmware/efi/efivars for one offscreen render, and unmounts it.
+#      The files are world-readable and the mount lasts seconds.
 #
 set -euo pipefail
 
@@ -106,6 +120,8 @@ INSTALL_PLUGIN=$SCRIPT_DIR/install-plugin.sh
 FW_GUID=8be4df61-93ca-11d2-aa0d-00e098032b8c
 VARSTORE=$VM_DIR/nvram/OVMF_VARS.4m.fd
 FW_VARS_TOOL=${FW_VARS_TOOL:-}
+FAKE_EFIVARS_DIR=/tmp/fw-audit-efivars
+FAKE_EFIVARS_MOUNTED=0
 
 # Result rows, printed in a summary at the end.
 RESULT_NAMES=()
@@ -232,13 +248,14 @@ ensure_plugin() {
   return 0
 }
 
-# Firmware state from efivarfs, printed as three lines:
+# Firmware state from efivarfs, printed as four lines:
 #   SecureBoot=0|1
 #   SetupMode=0|1
+#   AuditMode=0|1 (or empty when the firmware does not expose it)
 #   PK=<count>
 fw_state() {
   guest "
-    for v in SecureBoot SetupMode; do
+    for v in SecureBoot SetupMode AuditMode; do
       p=/sys/firmware/efi/efivars/\$v-$FW_GUID
       printf '%s=' \"\$v\"
       sudo cat \"\$p\" 2>/dev/null | tail -c1 | od -An -tu1 | tr -d ' '
@@ -250,6 +267,39 @@ fw_state() {
 
 fw_field() {
   sed -n "s/^$1=//p" <<<"$2" | head -1
+}
+
+# ---------------------------------------------------------------------------
+# synthetic Audit Mode (OVMF does not expose AuditMode)
+# ---------------------------------------------------------------------------
+
+# Enter Audit Mode for one render: SecureBoot=0, SetupMode=1, AuditMode=1,
+# no PK. The fake directory is bind-mounted over the guest's efivarfs, so the
+# widget reads it through the same paths it uses on a real firmware. The EXIT
+# trap unmounts it even if a later step fails.
+fake_efivars_mount() {
+  if ! guest "
+    set -e
+    sudo rm -rf $FAKE_EFIVARS_DIR
+    sudo mkdir -p $FAKE_EFIVARS_DIR
+    printf '\\x06\\x00\\x00\\x00\\x00' | sudo tee $FAKE_EFIVARS_DIR/SecureBoot-$FW_GUID >/dev/null
+    printf '\\x06\\x00\\x00\\x00\\x01' | sudo tee $FAKE_EFIVARS_DIR/SetupMode-$FW_GUID >/dev/null
+    printf '\\x06\\x00\\x00\\x00\\x01' | sudo tee $FAKE_EFIVARS_DIR/AuditMode-$FW_GUID >/dev/null
+    printf '\\x06\\x00\\x00\\x00\\x00' | sudo tee $FAKE_EFIVARS_DIR/DeployedMode-$FW_GUID >/dev/null
+    sudo mount --bind $FAKE_EFIVARS_DIR /sys/firmware/efi/efivars
+  " >/dev/null 2>&1; then
+    guest "sudo rm -rf $FAKE_EFIVARS_DIR" >/dev/null 2>&1 || true
+    return 1
+  fi
+  FAKE_EFIVARS_MOUNTED=1
+  return 0
+}
+
+fake_efivars_unmount() {
+  if [[ $FAKE_EFIVARS_MOUNTED -eq 1 ]]; then
+    guest "sudo umount /sys/firmware/efi/efivars 2>/dev/null || sudo umount -l /sys/firmware/efi/efivars 2>/dev/null || true; sudo rm -rf $FAKE_EFIVARS_DIR" >/dev/null 2>&1 || true
+    FAKE_EFIVARS_MOUNTED=0
+  fi
 }
 
 # The line bootctl prints for Secure Boot enforcement. This is the independent
@@ -419,7 +469,10 @@ probe=$(guest 'echo ok' 2>&1) || die "SSH to the guest is not answering even tho
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/fw-states.XXXXXX")
 KEEP=0
-cleanup() { [[ $KEEP -eq 1 ]] || rm -rf -- "$TMP"; }
+cleanup() {
+  fake_efivars_unmount
+  [[ $KEEP -eq 1 ]] || rm -rf -- "$TMP"
+}
 trap cleanup EXIT
 
 [[ -d $VM_DIR/snapshots/secureboot-on ]] ||
@@ -628,7 +681,43 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. OFF, from a keys-present snapshot
+# 4. AUDIT, synthetic Audit Mode
+# ---------------------------------------------------------------------------
+
+begin "AUDIT (synthetic Audit Mode)"
+
+audit_ok=0
+audit_note=""
+
+if ! ensure_plugin; then
+  fail_state "could not install/enable the plugin before the Audit Mode check"
+elif ! fake_efivars_mount; then
+  fail_state "could not bind-mount a synthetic efivarfs over /sys/firmware/efi/efivars"
+else
+  state=$(fw_state) || state=""
+  sb=$(fw_field SecureBoot "$state")
+  sm=$(fw_field SetupMode "$state")
+  am=$(fw_field AuditMode "$state")
+  pk=$(fw_field PK "$state")
+  note "synthetic efivarfs: SecureBoot=$sb SetupMode=$sm AuditMode=$am PK=$pk"
+  if [[ $sb == 0 && $sm == 1 && $am == 1 && $pk == 0 ]]; then
+    if render_and_compare audit; then
+      audit_ok=1
+      pass "synthetic Audit Mode with no PK matches tests/golden/audit.png ($RENDER_NOTE)"
+    else
+      audit_note=$RENDER_NOTE
+    fi
+  else
+    audit_note="the synthetic efivarfs did not read back as SecureBoot=0 SetupMode=1 AuditMode=1 PK=0"
+  fi
+  fake_efivars_unmount
+  if ((!audit_ok)); then
+    fail_state "${audit_note:-the Audit Mode render failed}"
+  fi
+fi
+
+# ---------------------------------------------------------------------------
+# 5. OFF, from a keys-present snapshot
 # ---------------------------------------------------------------------------
 
 begin "OFF (real firmware)"
@@ -701,7 +790,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 5. PENDING marker, and its self-clearing reboot
+# 6. PENDING marker, and its self-clearing reboot
 # ---------------------------------------------------------------------------
 
 begin "PENDING (repair marker, shell restart)"
@@ -759,7 +848,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 6. restore secureboot-on and leave the VM running with the plugin installed
+# 7. restore secureboot-on and leave the VM running with the plugin installed
 # ---------------------------------------------------------------------------
 
 begin "restore secureboot-on"
