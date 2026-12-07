@@ -68,11 +68,16 @@ test("the README installs and removes the plugin by the manifest id", () => {
   const uses = readme.split(manifest.id).length - 1
   assert.ok(uses >= 2, "README mentions " + manifest.id + " " + uses + " time(s), need 2")
   assert.match(readme, /omarchy plugin add\s+\S*omarchy-secure-boot-monitor/)
-  assert.match(readme, new RegExp("omarchy plugin remove\\s+" + manifest.id.replace(/\./g, "\\.")))
+  // A plain substring check, not a RegExp built from the id: the id is not a
+  // pattern, and escaping it by hand is what CodeQL flags as incomplete.
+  assert.ok(
+    readme.split("\n").some((line) => line.includes("omarchy plugin remove") && line.includes(manifest.id)),
+    "no `omarchy plugin remove " + manifest.id + "` line in the README"
+  )
 })
 
 test("the README documents every state the widget can produce", () => {
-  for (const state of ["on", "audit", "lapsed", "off", "pending", "unknown", "unsupported"])
+  for (const state of ["on", "audit", "lapsed", "off", "pending", "unknown", "unsupported", "unconfigured"])
     assert.ok(readmeRow(state) !== "", "no README table row for " + state)
 })
 
