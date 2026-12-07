@@ -8,7 +8,9 @@ update or settings change drops the platform key.
 
 ## Requirements
 
-- Omarchy 4.5 or newer, running the Omarchy shell on a UEFI system.
+- Omarchy 4.6 or newer, running the Omarchy shell on a UEFI system. This
+  plugin uses Omarchy's Secure Boot management — `omarchy-boot-sync`,
+  `omarchy-boot-secure`, and the boot store — which arrived in 4.6.
 - `efivarfs` mounted at `/sys/firmware/efi/efivars` (the default on UEFI
   boots). On a legacy BIOS boot the widget shows an unsupported state instead
   of failing.
