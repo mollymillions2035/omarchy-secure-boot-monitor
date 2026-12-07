@@ -2,7 +2,10 @@
 
 `tests/vm/firmware-states.sh` covers every state it can reach without a GUI:
 ON, LAPSED, OFF (all from real firmware variables), the one-alert-per-boot
-marker, and the pending marker's self-clearing reboot. Two things stay manual.
+marker, the pending marker's self-clearing reboot, and the boot-store
+activation cases (no `secure_boot` line renders the muted not-set-up state
+with no alert; `secure_boot=off` keeps the lapsed render but suppresses the
+alert). Two things stay manual.
 
 Run the script first; it leaves the VM running, enforcing, with the plugin
 installed.
