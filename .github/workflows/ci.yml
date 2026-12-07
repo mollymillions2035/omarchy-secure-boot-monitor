@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `next` is where every change lands, so it has to be tested there; `main`
+    # only ever moves at release time and should never be the first to find out.
+    branches: [main, next]
   pull_request:
     branches: [main]
 
