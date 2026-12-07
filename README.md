@@ -36,7 +36,7 @@ The bar icon shows the current state:
 | State | Icon | Meaning |
 | --- | --- | --- |
 | `on` | closed lock | Secure Boot is enforcing. |
-| `audit` | lock with alert | Signatures are checked, but unsigned images are not blocked. |
+| `audit` | lock with alert | Signatures are checked, but unsigned images are not blocked. If the platform key is missing, the card offers to re-enroll it. |
 | `lapsed` | open lock, red | The platform key is gone and the firmware is in Setup Mode. |
 | `off` | lock off, red | Secure Boot is disabled. |
 | `pending` | lock with clock, yellow | Keys were just enrolled; reboot to finish. |
@@ -52,6 +52,12 @@ which runs the same command as Omarchy's own tooling behind a polkit prompt:
 ```sh
 pkexec omarchy-boot-secure enable --yes
 ```
+
+Audit Mode also clears the platform key and sets Setup Mode, and some firmware
+(such as Dell's after a settings change) leaves a machine there. The card then
+offers **Leave Audit Mode and re-enroll keys**, which does the same enrollment
+and says plainly that entering a platform key moves the firmware to Deployed
+Mode.
 
 The icon then turns into the yellow lock-with-clock and the card offers
 **Reboot now**, which runs `omarchy-system reboot` — the same action as

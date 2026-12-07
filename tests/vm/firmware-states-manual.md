@@ -47,6 +47,14 @@ session is locked for some other reason, unlock it by hand. Then:
    Mode guest and dismiss the polkit prompt. Nothing changes; the card says the
    prompt was dismissed and no marker is written.
 
+Some vendor firmware (Dell after a BIOS settings change, for one) lands in
+Audit Mode rather than plain Setup Mode: `SecureBoot=0 SetupMode=1
+AuditMode=1`, platform key absent. The card then says **Secure Boot is in audit
+mode** and the button reads **Leave Audit Mode and re-enroll keys**; the polkit
+and reboot flow is identical. This is the state the real-machine bug report
+came from, so it is worth exercising whenever a Dell-class firmware is
+available.
+
 ## 2. LAPSED / OFF when the host editor is unavailable
 
 The script uses `virt-fw-vars` on the stopped UEFI store. If it cannot be

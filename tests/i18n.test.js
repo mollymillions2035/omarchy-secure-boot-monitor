@@ -27,14 +27,17 @@ const MODES = ["setup", "audit", "off", "deployed", "user"]
 
 const TOOLTIP = STATES.map((state) => "tooltip." + state)
 const TITLE = STATES.map((state) => "title." + state)
-// bodyKey can add the noKeys variant when Secure Boot is off and the PK is gone.
-const BODY = STATES.map((state) => "body." + state).concat("body.off.noKeys")
+// bodyKey can add a noKeys variant when the platform key is gone: off, or the
+// Audit Mode state that also clears it.
+const BODY = STATES.map((state) => "body." + state).concat("body.off.noKeys", "body.audit.noKeys")
 const MODE = MODES.map((mode) => "mode." + mode)
 // repair.busy/done from bodyKey; dismissed/denied/failed from the outcome;
-// hint/action/reason/failedHint from the card and the polkit prompt.
+// hint/action/reason/failedHint from the card and the polkit prompt, with the
+// Audit Mode variants saying the enrollment leaves Audit Mode.
 const REPAIR = [
   "repair.busy", "repair.done", "repair.dismissed", "repair.denied",
-  "repair.failed", "repair.failedHint", "repair.hint", "repair.reason", "repair.action"
+  "repair.failed", "repair.failedHint", "repair.hint", "repair.reason", "repair.action",
+  "repair.hint.audit", "repair.reason.audit", "repair.action.audit"
 ]
 // notifyState is only armed for lapsed and off; the outcome alerts cover a
 // finished or failed repair.
@@ -207,6 +210,14 @@ test("Firmware's key builders only produce keys the catalog has", () => {
           assert.ok(keySet.has(key), "modeKey -> " + key)
         }
       }
+    }
+  }
+
+  // The repair action, hint and polkit reason for both missing-key states.
+  for (const state of ["lapsed", "audit"]) {
+    for (const part of ["action", "hint", "reason"]) {
+      const key = Firmware.repairKey(state, part)
+      assert.ok(keySet.has(key), "repairKey(" + state + ", " + part + ") -> " + key)
     }
   }
 })
